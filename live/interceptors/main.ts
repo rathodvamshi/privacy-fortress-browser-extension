@@ -1,0 +1,115 @@
+const site=adapter(location.hostname)
+function match(url:string){
+ try{const u=new URL(url,location.href);return u.origin===location.origin&&site.endpoint.test(u.pathname)}catch{return false}
+}
+let paused=false,port:MessagePort|null=null,nonce='',acknowledged=false
+function connect(){
+ if(acknowledged&&port)return
+ const channel=new MessageChannel()
+ port=channel.port1
+ nonce=crypto.randomUUID()
+ port.onmessage=e=>{
+  if(e.data?.pf==='mode'&&e.data.nonce===nonce){
+   acknowledged=true
+   paused=e.data.paused===true
+  }
+ }
+ window.postMessage({pf:'ready',nonce},location.origin,[channel.port2])
+}
+connect()
+window.addEventListener?.('message',e=>{
+ if(e.source===window&&e.origin===location.origin&&e.data?.pf==='ping'&&!acknowledged)connect()
+})
+const PF_DEBUG=false
+function pfDiag(stage:string,info:any){
+ if(!PF_DEBUG)return
+ try{if(typeof console!=='undefined'&&console.info)console.info('[PF]',stage,info)}catch{}
+}
+async function rewrite(body:any){
+ const t0=Date.now()
+ const bodyType=body===null?'null':body===undefined?'undefined':typeof body==='string'?'string':body?.constructor?.name||typeof body
+ const parsed=parseBody(body,site.key)
+ if(parsed?.retry){pfDiag('retry_pass',{bodyType});return body}
+ if(!parsed){pfDiag('parse_failed',{bodyType,len:typeof body==='string'?body.length:0})}
+ if(!port){pfDiag('no_bridge',{});throw new DOMException('Privacy bridge unavailable','AbortError')}
+ const id=crypto.randomUUID(),activePort=port,activeNonce=nonce
+ return new Promise((resolve,reject)=>{
+  const listener=(e:MessageEvent)=>{
+   if(e.data?.nonce!==activeNonce||e.data?.id!==id||e.data.pf!=='result')return
+   clearTimeout(timer);activePort.removeEventListener('message',listener)
+   if(e.data.paused){pfDiag('paused_pass',{ms:Date.now()-t0});return resolve(body)}
+   if(typeof e.data.output!=='string'||!parsed?.write)return fail(parsed?(e.data.reason||'verify_failed'):'unsupported_transport')
+   pfDiag('rewrite_ok',{ms:Date.now()-t0,changed:e.data.output!==parsed.text})
+   resolve(parsed.write(e.data.output))
+  }
+  function fail(reason='verify_failed'){
+   activePort.removeEventListener('message',listener)
+   pfDiag('blocked',{reason,ms:Date.now()-t0,bodyType})
+   try{activePort.postMessage({pf:'blocked',reason})}catch{}
+   reject(new DOMException(reason==='unsupported_transport'?'Unsupported send format':'Privacy review incomplete','AbortError'))
+  }
+  const timer=setTimeout(()=>fail('timeout'),4000)
+  activePort.addEventListener('message',listener)
+  activePort.postMessage({pf:'request',id,text:parsed?.text})
+ })
+}
+const nativeFetch=window.fetch
+window.fetch=async function(input,init){
+ const req=input instanceof Request?input:null
+ const url=req?.url||String(input)
+ const method=(init?.method||req?.method||'GET').toUpperCase()
+ if(paused||method!=='POST'||!match(url))return nativeFetch.call(this,input,init)
+ let path=''
+ try{path=new URL(url,location.href).pathname}catch{}
+ pfDiag('fetch_intercept',{method,path,hasInit:!!init,hasReqBody:!!req?.body})
+ const source=init?.body??await req?.clone().text()
+ const body=await rewrite(source)
+ if(req&&!init){
+  const h=new Headers(req.headers)
+  if(body!==source)h.delete('content-length')
+  const nextReq=new Request(req.url,{
+   method:req.method,
+   headers:h,
+   body,
+   credentials:req.credentials,
+   mode:req.mode,
+   cache:req.cache,
+   redirect:req.redirect,
+   referrer:req.referrer,
+   referrerPolicy:req.referrerPolicy,
+   integrity:req.integrity,
+   signal:req.signal
+  })
+  const res=await nativeFetch.call(this,nextReq)
+  pfDiag('fetch_response',{path,status:res.status,ct:res.headers.get('content-type')||''})
+  return buffered(res)
+ }
+ let nextInit:any=init?{...init,body}:{body}
+ if(body!==source&&(init?.headers||req?.headers)){
+  try{
+   const h=new Headers(init?.headers||req?.headers)
+   h.delete('content-length')
+   nextInit.headers=h
+  }catch{}
+ }
+ const res=await nativeFetch.call(this,input,nextInit)
+ pfDiag('fetch_response',{path,status:res.status,ct:res.headers.get('content-type')||''})
+ return buffered(res)
+}
+const proto=XMLHttpRequest.prototype,open=proto.open,send=proto.send,abort=proto.abort
+const pending=new WeakMap()
+proto.open=function(method,url,...rest){
+ pending.delete(this)
+ if(String(method).toUpperCase()==='POST'&&match(String(url)))pending.set(this,{sync:rest[0]===false})
+ return open.call(this,method,url,...rest)
+}
+proto.abort=function(){pending.delete(this);return abort.call(this)}
+proto.send=function(body){
+ const token=pending.get(this)
+ if(paused||!token)return send.call(this,body)
+ if(token.sync||token.sent)throw new DOMException('Unsupported send','InvalidStateError')
+ token.sent=true
+ rewrite(body).then(value=>{
+  if(pending.get(this)===token&&this.readyState===1)send.call(this,value)
+ }).catch(()=>{if(pending.get(this)===token)this.abort()})
+}

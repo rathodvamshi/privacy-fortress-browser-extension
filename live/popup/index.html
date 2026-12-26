@@ -1,0 +1,357 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Privacy Fortress</title>
+<style>
+  :root {
+    --bg: #f6f8f7;
+    --surface: #ffffff;
+    --border: rgba(16, 40, 32, 0.08);
+    --text: #10241d;
+    --muted: #5d736a;
+    --accent: #0f7657;
+    --accent-hover: #0b5c44;
+    --accent-soft: #e6f4ee;
+    --ok: #0d7a55;
+    --ok-bg: #e3f5ed;
+    --warn: #9a6700;
+    --warn-bg: #fef6df;
+    --err: #b42318;
+    --err-bg: #feece9;
+    --track: #d5deda;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1412;
+      --surface: #171f1c;
+      --border: rgba(255, 255, 255, 0.08);
+      --text: #edf4f1;
+      --muted: #92a69e;
+      --accent: #1d9a73;
+      --accent-hover: #25b085;
+      --accent-soft: rgba(29, 154, 115, 0.16);
+      --ok: #45d19f;
+      --ok-bg: rgba(69, 209, 159, 0.14);
+      --warn: #f0b951;
+      --warn-bg: rgba(240, 185, 81, 0.14);
+      --err: #f97066;
+      --err-bg: rgba(249, 112, 102, 0.14);
+      --track: #2b3833;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    width: 320px;
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: var(--text);
+    background: var(--bg);
+    padding: 14px;
+  }
+  .header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .logo {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: linear-gradient(145deg, #16946e, #0c5942);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    box-shadow: 0 4px 12px rgba(15, 118, 87, 0.28);
+  }
+  .title {
+    font-size: 14px;
+    font-weight: 650;
+    letter-spacing: -0.01em;
+    line-height: 1.15;
+  }
+  .sub {
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: var(--warn-bg);
+    color: var(--warn);
+    white-space: nowrap;
+  }
+  .badge.ok { background: var(--ok-bg); color: var(--ok); }
+  .badge.err { background: var(--err-bg); color: var(--err); }
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px;
+    margin-bottom: 10px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+  }
+  #overall {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0 0 2px;
+    letter-spacing: -0.01em;
+  }
+  #overall.ok { color: var(--ok); }
+  #overall.warn { color: var(--warn); }
+  #overall.err { color: var(--err); }
+  #status {
+    display: block;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin: 0;
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border);
+  }
+  .stat {
+    text-align: center;
+  }
+  .stat b {
+    display: block;
+    font-size: 13px;
+    font-weight: 650;
+  }
+  .stat span {
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+  .row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 0;
+  }
+  .row + .row {
+    border-top: 1px solid var(--border);
+  }
+  .row-text b {
+    display: block;
+    font-size: 13px;
+    font-weight: 560;
+  }
+  .row-text small {
+    display: block;
+    font-size: 11px;
+    color: var(--muted);
+  }
+  .switch {
+    position: relative;
+    width: 38px;
+    height: 22px;
+    flex-shrink: 0;
+  }
+  .switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+  }
+  .slider {
+    position: absolute;
+    inset: 0;
+    background: var(--track);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: background 160ms ease;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    width: 16px;
+    height: 16px;
+    left: 3px;
+    top: 3px;
+    background: #fff;
+    border-radius: 50%;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+    transition: transform 160ms cubic-bezier(.22,1,.36,1);
+  }
+  .switch input:checked + .slider { background: var(--accent); }
+  .switch input:checked + .slider::before { transform: translateX(16px); }
+  .cta {
+    width: 100%;
+    border: 0;
+    border-radius: 12px;
+    padding: 10px 14px;
+    font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
+    color: #fff;
+    background: var(--accent);
+    cursor: pointer;
+    transition: background 140ms ease, transform 120ms ease;
+    box-shadow: 0 4px 14px rgba(15, 118, 87, 0.24);
+    margin-bottom: 10px;
+  }
+  .cta:hover { background: var(--accent-hover); }
+  .cta:active { transform: scale(0.99); }
+  details {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  summary {
+    cursor: pointer;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    list-style: none;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::after { content: "›"; font-size: 14px; transition: transform 140ms ease; }
+  details[open] summary::after { transform: rotate(90deg); }
+  .health-grid {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 5px 10px;
+    margin-top: 9px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+    font-size: 11.5px;
+  }
+  .health-grid span { color: var(--muted); }
+  .ok { color: var(--ok); }
+  .warn { color: var(--warn); }
+  .err { color: var(--err); }
+  .actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+  }
+  .ghost {
+    flex: 1;
+    background: transparent;
+    color: var(--muted);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 8px;
+    font-size: 11.5px;
+    font-weight: 550;
+    cursor: pointer;
+  }
+  .ghost:hover { color: var(--text); border-color: var(--muted); }
+  .ghost.danger:hover { color: var(--err); border-color: var(--err); }
+  .list-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 0;
+    font-size: 11.5px;
+  }
+  .list-item + .list-item { border-top: 1px solid var(--border); }
+  .list-item span { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
+  .mini {
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    border-radius: 6px;
+    padding: 2px 7px;
+    font-size: 11px;
+    cursor: pointer;
+  }
+  .mini:hover { color: var(--text); }
+  .foot {
+    text-align: center;
+    font-size: 10.5px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+</style>
+</head>
+<body>
+  <div class="header">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+          <path d="m9 12 2 2 4-4"/>
+        </svg>
+      </div>
+      <div>
+        <div class="title">Privacy Fortress</div>
+        <div class="sub" id="site">Local protection</div>
+      </div>
+    </div>
+    <span class="badge" id="badge">Checking</span>
+  </div>
+
+  <div class="card">
+    <p id="overall">Checking this page…</p>
+    <small id="status" role="status">Runs locally in RAM. Nothing leaves your device.</small>
+    <div class="stats" id="stats" hidden>
+      <div class="stat"><b id="s-engine">—</b><span>Engine</span></div>
+      <div class="stat"><b id="s-live">—</b><span>Highlights</span></div>
+      <div class="stat"><b id="s-count">0</b><span>In draft</span></div>
+    </div>
+  </div>
+
+  <main hidden id="controls">
+    <div class="card">
+      <div class="row">
+        <div class="row-text">
+          <b>Protection</b>
+          <small>Mask private details before sending</small>
+        </div>
+        <label class="switch"><input id="enabled" type="checkbox"><span class="slider"></span></label>
+      </div>
+      <div class="row">
+        <div class="row-text">
+          <b>Live highlights</b>
+          <small>Soft tint on detected words</small>
+        </div>
+        <label class="switch"><input id="live" type="checkbox"><span class="slider"></span></label>
+      </div>
+    </div>
+
+    <button class="cta" id="panel">Open Dashboard</button>
+
+    <details>
+      <summary>System status</summary>
+      <div class="health-grid">
+        <span>Site connected</span><b id="h-site">—</b>
+        <span>Editor detected</span><b id="h-editor">—</b>
+        <span>Detection engine</span><b id="h-engine">—</b>
+        <span>Highlight overlay</span><b id="h-overlay">—</b>
+        <span>Send protection</span><b id="h-request">—</b>
+        <span>Detected in draft</span><b id="h-count">—</b>
+      </div>
+      <div class="actions">
+        <button class="ghost" id="clear">Clear chat</button>
+        <button class="ghost danger" id="wipe">Reset all</button>
+      </div>
+    </details>
+
+    <details>
+      <summary id="total">Protected items</summary>
+      <div id="entries" style="margin-top:6px"></div>
+    </details>
+  </main>
+
+  <button class="cta" id="panel-fallback" hidden>Open Dashboard</button>
+
+  <div class="foot">100% local · Zero AI involvement · Clears on restart</div>
+  <script src="popup.js"></script>
+</body>
+</html>
