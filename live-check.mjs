@@ -11,7 +11,7 @@ const {parseBody,holdback,buffered,conversation,adapter}=Function(registry+body+
 const db={},chrome={runtime:{getURL:s=>'chrome-extension://fixture/'+s,onMessage:{addListener(){}}},storage:{session:{
  async get(k){return structuredClone({[k]:db[k]})},async set(obj){Object.assign(db,structuredClone(obj))},async remove(k){delete db[k]}
 }},tabs:{query:async()=>[]}}
-const process=Function('chrome','scan','review',registry+src('storage/state')+src('detection/worker').replace(/^import.*$/gm,'')+';return processMessage')(chrome,scan,review)
+const process=Function('chrome','scan','review',registry+src('storage/state')+src('storage/sync')+src('detection/worker').replace(/^import.*$/gm,'')+';return processMessage')(chrome,scan,review)
 const chat='pending:1',second='chat:2'
 const sender={url:'https://chatgpt.com/',frameId:0}
 const call=(op,fields={},origin=sender)=>process({op,chat,...fields},origin)

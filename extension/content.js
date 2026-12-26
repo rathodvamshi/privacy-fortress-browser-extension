@@ -154,6 +154,9 @@ function layer(){
   +'.tip{position:fixed;pointer-events:none;z-index:5;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:500;line-height:1.2;white-space:nowrap;color:#f8fafc;background:rgba(20,24,30,0.92);box-shadow:0 4px 12px rgba(0,0,0,0.26);backdrop-filter:blur(8px);transform:translate(-50%,-100%);opacity:0;transition:opacity 120ms ease}'
   +'.tip.light{color:#182026;background:rgba(255,255,255,0.94);box-shadow:0 4px 12px rgba(0,0,0,0.14)}'
   +'.tip.show{opacity:1}'
+  +'.timer{position:fixed;right:16px;bottom:14px;pointer-events:none;z-index:4;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:rgba(255,255,255,0.92);background:rgba(10,10,10,0.72);border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(12px);box-shadow:0 2px 10px rgba(0,0,0,0.28)}'
+  +'.timer.light{color:#09090b;background:rgba(255,255,255,0.82);border-color:rgba(0,0,0,0.10);box-shadow:0 2px 10px rgba(0,0,0,0.08)}'
+  +'.timer i{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:0.85}'
   +'.toast{left:50%;top:14px;transform:translateX(-50%);max-width:92vw;background:rgba(16,76,64,0.92);color:#fff;padding:6px 12px;border-radius:15px;box-shadow:0 4px 16px rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.18);z-index:5;pointer-events:auto;backdrop-filter:blur(8px)}'
   +'.dark .toast{background:rgba(15,23,42,0.88);color:#f1f5f9;border-color:rgba(255,255,255,0.16)}'
   +'.toast button{margin-left:10px;padding:2px 8px;background:rgba(255,255,255,0.18);color:#fff}'
@@ -180,6 +183,26 @@ function layer(){
  let timer    ,hover    ,shown='',dismissed='',lastCount=0
  const x=document.createElement('button');x.className='x';x.textContent='×';x.setAttribute?.('aria-label',"Don't mask");x.hidden=true;root.append(x)
  const tip=document.createElement('div');tip.className='tip';tip.textContent="Don't mask";tip.hidden=true;root.append(tip)
+ const clock=document.createElement('div');clock.className='timer';clock.hidden=true;root.append(clock)
+ const clockDot=document.createElement('i'),clockText=document.createElement('span')
+ clock.append(clockDot,clockText)
+ let expiresAt=0,clockTimer    =null
+ function renderClock(){
+  if(!expiresAt){clock.hidden=true;return}
+  const left=Math.max(0,expiresAt-Date.now())
+  if(left<=0){clock.hidden=true;return}
+  const s=Math.ceil(left/1000),m=Math.floor(s/60),r=s%60
+  clock.className=detectDark()?'timer':'timer light'
+  clockText.textContent=String(m).padStart(2,'0')+':'+String(r).padStart(2,'0')
+  clock.hidden=false
+ }
+ function setTimer(ts       ){
+  expiresAt=ts||0
+  if(typeof clearInterval==='function')clearInterval(clockTimer)
+  clockTimer=null
+  renderClock()
+  if(expiresAt>Date.now()&&typeof setInterval==='function')clockTimer=setInterval(renderClock,1000)
+ }
  function showTip(){
   const vw=typeof innerWidth==='number'?innerWidth:9999
   const left=Math.max(40,Math.min(vw-40,(parseFloat(x.style.left)||0)+8))
@@ -398,11 +421,11 @@ function layer(){
  function status(){
   return {connected:host.isConnected!==false,boxes:boxes.length,count:lastCount,theme:detectDark()?'dark':'light'}
  }
- return {clear,note,draw,show,ensureMounted,status}
+ return {clear,note,draw,show,ensureMounted,status,setTimer}
 }
 const site=adapter(location.hostname)
 let bridge                 =null,nonce='',ui    =null,editor    =null,last='',spans      =[],version=0,ready=false,timer    ,scheduled=false,observed='',responseSeq=0,finalTimer    
-let prefs={live:true,enabled:true},path=location.pathname,temp='pending:'+crypto.randomUUID()
+let prefs    ={live:true,enabled:true,showUnmasked:true},path=location.pathname,temp='pending:'+crypto.randomUUID()
 let initialized=false,composing=false,contextInvalidated=false,engineReady=false,lastError='',lastScanAt=0,initAt=Date.now(),bridgeActive=false
 let resize                    =null,observer                      =null,routeTimer    =null,pingTimer    =null
 
@@ -554,6 +577,7 @@ function attachBridgeListener(){
     const result=await rpc('send',pendingLive?{text,liveScan:true}:{text,spans:selected})
     if(result?.failed)return reply({reason:result?.reason||'send_failed'})
     if(result?.map&&typeof result.map==='object')labelMap=result.map
+    if(typeof result?.expiresAt==='number')ui?.setTimer?.(result.expiresAt)
     // Strip private map before posting back to main-world interceptor
     reply({output:result.output,paused:result.paused});frozen=null;observed='';schedule()
    }catch{reply({reason:'handler_error'})}
@@ -570,9 +594,16 @@ async function refresh(){
  const config=await rpc('config')
  if(!config||config.failed)return
  prefs=config
+ ui?.setTimer?.(config.expiresAt||0)
  bridge?.postMessage({pf:'mode',nonce,paused:!prefs.enabled})
  scanLater(true);schedule()
- if(prefs.enabled)await refreshLabelMap([],true)
+ if(!prefs.enabled||prefs.showUnmasked===false){
+  remaskAll()
+  return
+ }
+ await refreshLabelMap([],true)
+ setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},800)
+ setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},2000)
 }
 function health(){
  const overlay=ui?.status?.()||{connected:false,boxes:0,count:0,theme:'light'}
@@ -619,7 +650,19 @@ function findLatestReply(){
  }
  return null
 }
-let unmasking=false,labelMap                      ={},pendingUnmaskNodes=new Set     (),waitingForMap=new Set     (),unmaskRaf=false,mapFetching=false,mapLoaded=false
+let unmasking=false,labelMap                      ={},pendingUnmaskNodes=new Set     (),waitingForMap=new Set     (),unmaskedOriginals=new Map            (),unmaskRaf=false,mapFetching=false,mapLoaded=false
+function remaskAll(){
+ if(!unmaskedOriginals.size)return
+ unmasking=true
+ try{
+  for(const [node,raw] of [...unmaskedOriginals.entries()]){
+   if(node.isConnected===false){unmaskedOriginals.delete(node);continue}
+   if(node.data!==raw)node.data=raw
+  }
+ }finally{
+  unmasking=false
+ }
+}
 const CODE_TAGS=/^(?:CODE|PRE|TEXTAREA|INPUT|SCRIPT|STYLE)$/
 const PLACEHOLDER_GLOBAL=/\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\]/g
 function skipUnmask(node    ){
@@ -633,6 +676,7 @@ function skipUnmask(node    ){
  return false
 }
 function applyCachedMap(node    )        {
+ if(prefs.showUnmasked===false)return false
  const t=node?.data||''
  if(!t||t.indexOf('[')<0||skipUnmask(node))return false
  if(!PLACEHOLDER_RE.test(t))return false
@@ -643,6 +687,7 @@ function applyCachedMap(node    )        {
   return tok
  })
  if(next!==t){
+  unmaskedOriginals.set(node,t)
   unmasking=true
   try{node.data=next}finally{unmasking=false}
  }

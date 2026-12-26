@@ -1,79 +1,96 @@
-# Privacy Fortress
+# Privacy Fortress v0.16
 
-**100% local, RAM-only browser extension that masks personal details before your prompts reach AI — and restores them locally in your browser.**
-
-Zero cloud servers. Zero online databases. Zero external AI API calls. Zero tracking.
+**Local-first, zero-AI-involvement privacy shield for AI chat platforms.**  
+Privacy Fortress detects personal details as you type, replaces them with safe placeholders before sending, and unmasks replies locally in your browser — optionally syncing encrypted `AES-256-GCM` vaults across browsers via MongoDB Atlas.
 
 ---
 
-## How It Works
+## Architecture
 
 ```mermaid
 flowchart LR
-    A["You type in chat"] --> B["Local detector scans"]
-    B --> C["Soft glass highlights"]
-    C --> D["You click Send"]
-    D --> E["Details replaced with labels"]
-    E --> F["AI sees ONLY labels"]
-    F --> G["AI replies with labels"]
-    G --> H["Local RAM restores real words"]
+    U["You type in AI chat"] --> C["Content Script (ISOLATED)"]
+    C -->|"120-350ms adaptive debounce"| W["Service Worker (local engine)"]
+    W -->|"Borderless glass highlights"| O["Closed Shadow DOM Overlay"]
+    U -->|"Click Send"| M["Main-World Fetch/XHR Hook"]
+    M -->|"Replace PII with labels"| AI["AI Provider (ChatGPT / Claude / etc.)"]
+    AI -->|"Replies with [person1]"| C
+    C -->|"Instant RAM lookup"| U
+    W -.->|"AES-256-GCM ciphertext only (1.5s dirty write)"| S["Sync API (server/)"]
+    S -.->|"Per-AI collections + 30m sliding TTL"| DB[("MongoDB Atlas")]
 ```
-
-1. **Detect locally:** As you type, the extension's local service worker (`background.js`) scans your draft on-device using bundled rules and lightweight classifiers. Nothing leaves your browser.
-2. **Highlight cleanly:** Detected details (names, emails, phones, usernames, addresses, IDs, and multilingual names including Hindi and Telugu) get soft, borderless glass tints with distinct deterministic colors. Hover any highlight and click **×** (**Don't mask**) to allow that exact value in the current chat.
-3. **Mask before sending:** When you click **Send**, only the outgoing HTTP request body is rewritten with safe placeholders such as `[person1]`, `[person2]`, or `[email1]`. The AI provider never receives your real values.
-4. **Restore locally:** Mappings live strictly in RAM (`chrome.storage.session`) and clear when you close the browser. Replies containing placeholders are restored smoothly in real time using an in-RAM cache — both for full responses and live chunk-by-chunk streaming.
 
 ---
 
 ## Key Features
 
-- **Zero AI involvement** — detection, masking, and restoration run completely on your device.
-- **Borderless glass highlights** — low-glare dark & light theme adaptive tints, distinct colors per value, zero typing/backspace flicker, scroll-locked positioning, and one-click **Don't mask** dismissal with **Undo**.
-- **Clean toolbar popup** — quick **Active / Paused / Waiting** status, compact Engine / Highlights / Draft stats, simple **Protection** and **Live highlights** switches, collapsible system health checks, and an **Open Dashboard** button.
-- **Built-in private editor dashboard** — opens in a full tab (`index.html`) for drafting, testing, inspecting detected details, and manually restoring AI replies.
-- **High-speed large prompt handling** — adaptive debounce (`120 ms` / `220 ms` / `350 ms`), `O(rows + ignored)` rule lookup, and a state-versioned 1-entry RAM detection cache (`~0.4 ms` send verification after preview on 40KB prompts).
-- **Auto-reconnect on update** — automatically refreshes open supported chat tabs when the extension is installed or updated.
+- **Zero AI involvement in privacy:** All detection, masking, and unmasking run 100% locally in your browser service worker (`engine.mjs` + `review.mjs`).
+- **Live borderless glass highlights:** Calm, deterministic pastel tints per detected value (zero blinking, zero count badge, `Don't mask` hover chip with **Undo**).
+- **Sub-millisecond outgoing protection:** Single-entry state-versioned `detectCache` drops `send` verification on 40KB prompts to **~0.4 ms** while blocking unverified requests.
+- **Instant inline unmasking + live toggle:** Restores `[person1]` → real names directly in the conversation (zero page reload when toggling **Unmask in chat** ON/OFF).
+- **Multi-platform support:** ChatGPT, Claude, Gemini, Perplexity, and Microsoft Copilot.
+- **Minimalist monochrome popup & dashboard:** Pure black & white popup with masked email eye toggle, **Protection**, **Highlights**, **Unmask in chat**, **Open Dashboard**, **Clear chat**, and **Log out**.
+- **Bottom-right session timer:** Subtle frosted `mm:ss` pill tracking the 30-minute sliding session TTL (resets on every sent message).
+- **End-to-end encrypted vault sync (optional):**
+  - Web Crypto `PBKDF2` (SHA-256, 150,000 iterations) → non-extractable `AES-256-GCM` 256-bit key in RAM.
+  - Per-AI lazy MongoDB collections (`pf_chatgpt`, `pf_claude`, `pf_gemini`, `pf_perplexity`, `pf_copilot`) — created only on first real protected detail (zero empty vaults).
+  - Separate `global` and `session` vaults with compound unique index and 30-minute sliding TTL.
+  - OS-style **1.5 s debounced dirty-write buffer** + **encrypted local backup** in `chrome.storage.local` for offline resilience.
+  - SHA-256 hashed identifiers — MongoDB Atlas never receives raw emails, chat URLs, keys, or plaintext PII.
 
 ---
 
-## Supported Platforms
+## Project Structure
 
-| Platform | Host |
-| --- | --- |
-| **ChatGPT** | `chatgpt.com`, `chat.openai.com` |
-| **Claude** | `claude.ai` |
-| **Gemini** | `gemini.google.com` |
-| **Perplexity** | `perplexity.ai`, `www.perplexity.ai` |
-| **Microsoft Copilot** | `copilot.microsoft.com` |
+```text
+Privacy-Fortress-v0.16/
+├── extension/              # Built Chrome MV3 unpacked extension + trained models + icons
+├── live/
+│   ├── adapters/           # Site selectors & conversation ID parsers (registry.ts)
+│   ├── detection/          # MV3 service worker & detect cache (worker.ts)
+│   ├── interceptors/       # Fetch/XHR hook, body parser, SSE buffer
+│   ├── overlay/            # Content script + closed Shadow DOM glass overlay & timer
+│   ├── popup/              # Monochrome toolbar popup UI (index.html, popup.ts)
+│   └── storage/            # RAM state & AES-256-GCM vault sync (state.ts, sync.ts)
+├── server/                 # Zero-knowledge Node + MongoDB Atlas sync API
+│   ├── index.mjs           # REST API (/health, /vault/get, /vault/put, /vault/delete, /vault/delete-account)
+│   ├── package.json
+│   └── .env.example        # Copy to .env (gitignored)
+├── build.mjs               # Builds live/ TypeScript sources into extension/
+├── manifest.json           # Source MV3 manifest template
+├── test.mjs                # Core engine & policy checks (275 checks)
+├── live-check.mjs          # Worker, stream, and fetch/XHR simulation
+├── adapter-check.mjs       # All 5 platform adapter checks
+└── fortress-check.mjs      # Multilingual, conflict & ambiguity checks
+```
 
 ---
 
-## Installation (Unpacked Extension)
+## Quick Start
 
-1. Clone or download this repository and switch to the `stable-local` branch:
-   ```bash
-   git clone -b stable-local https://github.com/rathodvamshi/privacy-fortress-browser-extension.git
+### 1. Load the Chrome Extension
+1. Run the build (requires Node 22+):
+   ```powershell
+   node build.mjs
    ```
-2. Open Chrome, Brave, or Edge and go to:
-   ```text
-   chrome://extensions
-   ```
-3. Enable **Developer mode** (top-right toggle).
-4. Click **Load unpacked** and select the **`extension/`** folder inside this repository.
-5. Open a supported chat site (for example `https://chatgpt.com/`) and refresh the tab once.
+2. Open `chrome://extensions`, enable **Developer mode**, click **Load unpacked**, and select the `extension/` folder.
+3. Open ChatGPT (or any supported AI), click the Privacy Fortress shield icon, enter your AI account email, and start chatting.
+
+### 2. Run the Optional Encrypted Sync Server
+```powershell
+cd server
+copy .env.example .env   # Fill in your MongoDB Atlas MONGODB_URI
+npm install
+npm start
+```
+The API listens on `http://localhost:8787` and logs timestamped, zero-PII `[SYNC]` events (`HEALTH`, `GET`, `PUT`, `DEL`, `WIPE`, `DELETE_ACCOUNT`).
 
 ---
 
-## Development & Verification
+## Verification
 
-Requires **Node.js 22+**. No third-party runtime dependencies are needed.
-
-```bash
-# Rebuild extension scripts from live/ TypeScript sources
+```powershell
 node build.mjs
-
-# Run verification suites
 node test.mjs
 node live-check.mjs
 node adapter-check.mjs
@@ -82,45 +99,9 @@ node fortress-check.mjs
 
 ---
 
-## Project Structure
+## Security & Production Recommendations
 
-```text
-privacy-fortress-browser-extension/
-├── extension/          # Runnable Chrome extension, UI, and bundled local models
-│   ├── background.js   # MV3 service worker (built)
-│   ├── content.js      # Isolated-world overlay & inline unmasking (built)
-│   ├── main.js         # Main-world fetch/XHR request interceptor (built)
-│   ├── popup.html/js   # Toolbar popup UI (built)
-│   ├── index.html      # Full-tab dashboard & private editor
-│   └── manifest.json   # Extension manifest (generated by build.mjs)
-├── live/               # TypeScript source files for live integration
-│   ├── adapters/       # Site selectors & URL session handling
-│   ├── detection/      # Service worker message & cache orchestration
-│   ├── interceptors/   # Request body parsing & SSE stream holdback
-│   ├── overlay/        # Glass highlight layer & content script
-│   ├── popup/          # Toolbar popup HTML & TypeScript
-│   └── storage/        # RAM-only scope, masking & restore logic
-├── build.mjs           # Zero-dependency build script
-├── manifest.json       # Base extension manifest template
-├── test.mjs            # Core engine checks
-├── live-check.mjs      # Worker, adapter, stream & fetch/XHR checks
-├── adapter-check.mjs   # Multi-platform mock integration checks
-└── fortress-check.mjs  # Review, safety & multilingual prompt checks
-```
-
----
-
-## Privacy & Security Model
-
-- **RAM-only storage:** Label mappings are stored exclusively in `chrome.storage.session`. Closing the browser or resetting the extension wipes all mappings immediately.
-- **No external calls:** No analytics, no telemetry, no remote APIs, and no online database.
-- **Important caveats:**
-  - Any text typed directly into a website's own input box is visible to that site's scripts before sending. For highly sensitive drafts, use the **Open Dashboard** private editor first.
-  - Inline unmasking replaces placeholders in visible conversation text nodes for a seamless reading experience; while the **AI server** only ever receives and stores masked labels, client-side scripts running on the page can read unmasked text once rendered in the DOM.
-  - Detection is local and heuristic/model-based — always review outgoing text for missed details.
-
----
-
-## Branch Information
-
-- **`stable-local`** — Pure local, RAM-only, zero-database release branch.
+- **Never commit `server/.env`:** Keep MongoDB Atlas credentials strictly out of `extension/` and Git. Rotate any credentials shared during development.
+- **Email-only sign-in trade-off:** Email-only mode optimizes convenience (no forgotten passwords). For multi-user public production, add a **secret vault passphrase** or **email OTP / magic-link auth** so knowing someone's email alone cannot derive their encryption key.
+- **Production hosting:** Deploy `server/` behind **HTTPS** (e.g., Render, Railway, or Cloudflare Workers), add per-user bearer tokens, and update `SYNC_API` and `manifest.json` `connect-src`.
+- **Client-side trade-off:** Inline unmasking improves readability inside the conversation while keeping the AI server completely blind to your real details; for maximum isolation against hostile page scripts, use the **Open Dashboard** private editor.

@@ -4,354 +4,342 @@
 <meta charset="utf-8">
 <title>Privacy Fortress</title>
 <style>
-  :root {
-    --bg: #f6f8f7;
-    --surface: #ffffff;
-    --border: rgba(16, 40, 32, 0.08);
-    --text: #10241d;
-    --muted: #5d736a;
-    --accent: #0f7657;
-    --accent-hover: #0b5c44;
-    --accent-soft: #e6f4ee;
-    --ok: #0d7a55;
-    --ok-bg: #e3f5ed;
-    --warn: #9a6700;
-    --warn-bg: #fef6df;
-    --err: #b42318;
-    --err-bg: #feece9;
-    --track: #d5deda;
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #0f1412;
-      --surface: #171f1c;
-      --border: rgba(255, 255, 255, 0.08);
-      --text: #edf4f1;
-      --muted: #92a69e;
-      --accent: #1d9a73;
-      --accent-hover: #25b085;
-      --accent-soft: rgba(29, 154, 115, 0.16);
-      --ok: #45d19f;
-      --ok-bg: rgba(69, 209, 159, 0.14);
-      --warn: #f0b951;
-      --warn-bg: rgba(240, 185, 81, 0.14);
-      --err: #f97066;
-      --err-bg: rgba(249, 112, 102, 0.14);
-      --track: #2b3833;
-    }
-  }
   * { box-sizing: border-box; }
-  body {
+  html, body {
     margin: 0;
-    width: 320px;
-    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
-    color: var(--text);
-    background: var(--bg);
-    padding: 14px;
+    width: 326px;
+    font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+    color: #ffffff;
+    background: #000000;
+    -webkit-font-smoothing: antialiased;
   }
-  .header {
+  body {
+    padding: 16px;
+    background:
+      radial-gradient(220px 120px at 50% -20%, rgba(255, 255, 255, 0.14), transparent 72%),
+      #000000;
+  }
+
+  /* Pure Monochrome Glass */
+  .glass {
+    background: rgba(255, 255, 255, 0.055);
+    backdrop-filter: blur(22px) saturate(140%);
+    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.08) inset, 0 10px 26px rgba(0, 0, 0, 0.55);
+  }
+
+  /* Header */
+  .top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 12px;
+    padding-bottom: 14px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.10);
   }
-  .brand {
-    display: flex;
-    align-items: center;
-    gap: 9px;
-  }
+  .brand { display: flex; align-items: center; gap: 10px; }
   .logo {
-    width: 28px;
-    height: 28px;
-    border-radius: 9px;
-    background: linear-gradient(145deg, #16946e, #0c5942);
-    color: #fff;
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: #ffffff;
+    color: #000000;
     display: grid;
     place-items: center;
-    box-shadow: 0 4px 12px rgba(15, 118, 87, 0.28);
   }
-  .title {
-    font-size: 14px;
+  .name { font-size: 14.5px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.15; }
+  .site { font-size: 11px; color: #a1a1aa; margin-top: 1px; }
+  .chip {
+    font-size: 10px;
     font-weight: 650;
-    letter-spacing: -0.01em;
-    line-height: 1.15;
-  }
-  .sub {
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .badge {
-    font-size: 11px;
-    font-weight: 600;
-    padding: 3px 9px;
+    letter-spacing: 0.06em;
+    color: #e4e4e7;
+    padding: 4px 8px;
     border-radius: 999px;
-    background: var(--warn-bg);
-    color: var(--warn);
-    white-space: nowrap;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.06);
   }
-  .badge.ok { background: var(--ok-bg); color: var(--ok); }
-  .badge.err { background: var(--err-bg); color: var(--err); }
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 12px;
-    margin-bottom: 10px;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
-  }
-  #overall {
-    font-size: 13px;
-    font-weight: 600;
-    margin: 0 0 2px;
-    letter-spacing: -0.01em;
-  }
-  #overall.ok { color: var(--ok); }
-  #overall.warn { color: var(--warn); }
-  #overall.err { color: var(--err); }
-  #status {
-    display: block;
-    font-size: 11.5px;
-    color: var(--muted);
-    margin: 0;
-  }
-  .stats {
-    display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
-    margin-top: 10px;
-    padding-top: 10px;
-    border-top: 1px solid var(--border);
-  }
-  .stat {
-    text-align: center;
-  }
-  .stat b {
-    display: block;
-    font-size: 13px;
+
+  .sec-label {
+    font-size: 10px;
     font-weight: 650;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #71717a;
+    margin: 0 0 6px 4px;
   }
-  .stat span {
-    font-size: 10.5px;
-    color: var(--muted);
+
+  .card { border-radius: 16px; padding: 14px; margin-bottom: 11px; }
+
+  /* Auth screen */
+  .hint { margin: 0 0 12px; font-size: 12px; line-height: 1.5; color: #a1a1aa; }
+  .hint strong { color: #ffffff; font-weight: 620; }
+  .field { margin-bottom: 12px; }
+  .field label {
+    display: block;
+    font-size: 10px;
+    font-weight: 650;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: #a1a1aa;
+    margin: 0 0 5px 2px;
   }
+  .in {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 11px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.04);
+    color: #ffffff;
+    font: 500 13px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    outline: none;
+    transition: border-color 150ms ease, background 150ms ease;
+  }
+  .in::placeholder { color: #52525b; }
+  .in:focus { border-color: #ffffff; background: rgba(255, 255, 255, 0.08); }
+  .msg { font-size: 11.5px; color: #d4d4d8; margin: 8px 0 0; min-height: 14px; text-align: center; }
+
+  /* Account bar */
+  .acct-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-radius: 999px;
+    padding: 7px 10px 7px 12px;
+    margin-bottom: 11px;
+    font-size: 12px;
+    font-weight: 600;
+    color: #ffffff;
+  }
+  .acct-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ffffff;
+    flex-shrink: 0;
+    box-shadow: 0 0 8px rgba(255, 255, 255, 0.7);
+  }
+  #acct-label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .eye-btn {
+    border: 0;
+    background: transparent;
+    color: #a1a1aa;
+    display: grid;
+    place-items: center;
+    padding: 3px;
+    border-radius: 6px;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: color 140ms ease, background 140ms ease;
+  }
+  .eye-btn:hover { color: #ffffff; background: rgba(255, 255, 255, 0.10); }
+
+  /* Status card */
+  .hero {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    border-radius: 16px;
+    padding: 12px 14px;
+    margin-bottom: 11px;
+  }
+  .dot-wrap {
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.05);
+    flex-shrink: 0;
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #71717a; }
+  .dot-wrap.ok { border-color: rgba(255, 255, 255, 0.5); background: rgba(255, 255, 255, 0.12); }
+  .dot-wrap.ok .dot { background: #ffffff; box-shadow: 0 0 8px rgba(255, 255, 255, 0.8); }
+  .dot-wrap.err .dot { background: #a1a1aa; }
+  #overall { margin: 0; font-size: 13.5px; font-weight: 680; letter-spacing: -0.015em; }
+  #status { display: block; font-size: 11.5px; color: #a1a1aa; margin-top: 1px; }
+
+  /* Controls */
   .row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
-    padding: 7px 0;
+    gap: 12px;
+    padding: 10px 0;
   }
-  .row + .row {
-    border-top: 1px solid var(--border);
-  }
-  .row-text b {
-    display: block;
-    font-size: 13px;
-    font-weight: 560;
-  }
-  .row-text small {
-    display: block;
-    font-size: 11px;
-    color: var(--muted);
-  }
-  .switch {
-    position: relative;
-    width: 38px;
-    height: 22px;
-    flex-shrink: 0;
-  }
-  .switch input {
-    opacity: 0;
-    width: 0;
-    height: 0;
-  }
+  .row + .row { border-top: 1px solid rgba(255, 255, 255, 0.09); }
+  .row b { display: block; font-size: 13px; font-weight: 600; }
+  .row small { display: block; font-size: 11px; color: #a1a1aa; margin-top: 1px; }
+
+  .switch { position: relative; width: 40px; height: 22px; flex-shrink: 0; }
+  .switch input { opacity: 0; width: 0; height: 0; }
   .slider {
     position: absolute;
     inset: 0;
-    background: var(--track);
     border-radius: 999px;
+    background: #27272a;
+    border: 1px solid rgba(255, 255, 255, 0.14);
     cursor: pointer;
-    transition: background 160ms ease;
+    transition: background 180ms ease, border-color 180ms ease;
   }
   .slider::before {
     content: "";
     position: absolute;
     width: 16px;
     height: 16px;
-    left: 3px;
-    top: 3px;
-    background: #fff;
+    left: 2px;
+    top: 2px;
     border-radius: 50%;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
-    transition: transform 160ms cubic-bezier(.22,1,.36,1);
+    background: #a1a1aa;
+    transition: transform 200ms cubic-bezier(.22, 1, .36, 1), background 180ms ease;
   }
-  .switch input:checked + .slider { background: var(--accent); }
-  .switch input:checked + .slider::before { transform: translateX(16px); }
+  .switch input:checked + .slider { background: #ffffff; border-color: #ffffff; }
+  .switch input:checked + .slider::before { transform: translateX(18px); background: #000000; }
+
+  /* Primary inverted B&W button */
   .cta {
     width: 100%;
     border: 0;
-    border-radius: 12px;
-    padding: 10px 14px;
-    font: 600 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
-    color: #fff;
-    background: var(--accent);
+    border-radius: 999px;
+    padding: 11px 16px;
+    font: 700 13px/1 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    letter-spacing: -0.01em;
+    color: #000000;
+    background: #ffffff;
     cursor: pointer;
-    transition: background 140ms ease, transform 120ms ease;
-    box-shadow: 0 4px 14px rgba(15, 118, 87, 0.24);
-    margin-bottom: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    transition: transform 140ms ease, opacity 140ms ease;
   }
-  .cta:hover { background: var(--accent-hover); }
-  .cta:active { transform: scale(0.99); }
-  details {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 8px 12px;
-    margin-bottom: 8px;
-  }
-  summary {
-    cursor: pointer;
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--muted);
-    list-style: none;
+  .cta:hover { opacity: 0.9; transform: translateY(-1px); }
+  .cta:active { transform: translateY(0) scale(0.985); }
+  .cta:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+
+  /* Footer */
+  .foot {
     display: flex;
     align-items: center;
     justify-content: space-between;
-  }
-  summary::-webkit-details-marker { display: none; }
-  summary::after { content: "›"; font-size: 14px; transition: transform 140ms ease; }
-  details[open] summary::after { transform: rotate(90deg); }
-  .health-grid {
-    display: grid;
-    grid-template-columns: 1fr auto;
-    gap: 5px 10px;
-    margin-top: 9px;
-    padding-top: 8px;
-    border-top: 1px solid var(--border);
-    font-size: 11.5px;
-  }
-  .health-grid span { color: var(--muted); }
-  .ok { color: var(--ok); }
-  .warn { color: var(--warn); }
-  .err { color: var(--err); }
-  .actions {
-    display: flex;
-    gap: 8px;
-    margin-top: 8px;
-  }
-  .ghost {
-    flex: 1;
-    background: transparent;
-    color: var(--muted);
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 6px 8px;
-    font-size: 11.5px;
-    font-weight: 550;
-    cursor: pointer;
-  }
-  .ghost:hover { color: var(--text); border-color: var(--muted); }
-  .ghost.danger:hover { color: var(--err); border-color: var(--err); }
-  .list-item {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 5px 0;
-    font-size: 11.5px;
-  }
-  .list-item + .list-item { border-top: 1px solid var(--border); }
-  .list-item span { flex: 1; overflow-wrap: anywhere; font-weight: 500; }
-  .mini {
-    border: 1px solid var(--border);
-    background: transparent;
-    color: var(--muted);
-    border-radius: 6px;
-    padding: 2px 7px;
-    font-size: 11px;
-    cursor: pointer;
-  }
-  .mini:hover { color: var(--text); }
-  .foot {
-    text-align: center;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.10);
     font-size: 10.5px;
-    color: var(--muted);
-    margin-top: 4px;
+    color: #71717a;
   }
+  .foot-actions { display: flex; align-items: center; gap: 6px; }
+  .link-btn {
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    background: rgba(255, 255, 255, 0.04);
+    color: #d4d4d8;
+    font: 600 11px -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+    cursor: pointer;
+    padding: 4px 10px;
+    border-radius: 999px;
+    transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
+  }
+  .link-btn:hover { background: #ffffff; color: #000000; border-color: #ffffff; }
 </style>
 </head>
 <body>
-  <div class="header">
+  <div class="top">
     <div class="brand">
       <div class="logo" aria-hidden="true">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
           <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
           <path d="m9 12 2 2 4-4"/>
         </svg>
       </div>
       <div>
-        <div class="title">Privacy Fortress</div>
-        <div class="sub" id="site">Local protection</div>
+        <div class="name">Privacy Fortress</div>
+        <div class="site" id="site">On-device privacy</div>
       </div>
     </div>
-    <span class="badge" id="badge">Checking</span>
+    <span class="chip">AES-256</span>
   </div>
 
-  <div class="card">
-    <p id="overall">Checking this page…</p>
-    <small id="status" role="status">Runs locally in RAM. Nothing leaves your device.</small>
-    <div class="stats" id="stats" hidden>
-      <div class="stat"><b id="s-engine">—</b><span>Engine</span></div>
-      <div class="stat"><b id="s-live">—</b><span>Highlights</span></div>
-      <div class="stat"><b id="s-count">0</b><span>In draft</span></div>
+  <!-- SCREEN 1: Email Sign-in -->
+  <section id="auth-view" class="card glass">
+    <p class="hint">Enter the <strong>same email</strong> you use in your AI account (ChatGPT, Claude, etc.) to sign in.</p>
+    <div class="field">
+      <label for="vault-account">AI account email</label>
+      <input id="vault-account" class="in" type="email" placeholder="code1@gmail.com" autocomplete="off">
     </div>
-  </div>
+    <button class="cta" id="vault-unlock">
+      <span>Sign In</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
+      </svg>
+    </button>
+    <p class="msg" id="vault-err" role="status"></p>
+  </section>
 
-  <main hidden id="controls">
-    <div class="card">
+  <!-- SCREEN 2: Main controls -->
+  <main id="app-view" hidden>
+    <div class="sec-label">Account</div>
+    <div class="acct-bar glass">
+      <span class="acct-dot" aria-hidden="true"></span>
+      <span id="acct-label">Synced</span>
+      <button type="button" class="eye-btn" id="acct-eye" aria-label="Show or hide email" title="Show email">
+        <svg id="eye-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="sec-label">Status</div>
+    <div class="hero glass">
+      <div class="dot-wrap" id="dot-wrap"><span class="dot"></span></div>
+      <div>
+        <p id="overall">Checking…</p>
+        <small id="status" role="status">Runs locally in memory</small>
+      </div>
+    </div>
+
+    <div class="sec-label">Controls</div>
+    <div class="card glass" id="controls" hidden style="padding:4px 14px">
       <div class="row">
-        <div class="row-text">
+        <div>
           <b>Protection</b>
           <small>Mask private details before sending</small>
         </div>
         <label class="switch"><input id="enabled" type="checkbox"><span class="slider"></span></label>
       </div>
       <div class="row">
-        <div class="row-text">
-          <b>Live highlights</b>
-          <small>Soft tint on detected words</small>
+        <div>
+          <b>Highlights</b>
+          <small>Soft glass tint while typing</small>
         </div>
         <label class="switch"><input id="live" type="checkbox"><span class="slider"></span></label>
       </div>
+      <div class="row">
+        <div>
+          <b>Unmask in chat</b>
+          <small>Off shows raw labels like [person1]</small>
+        </div>
+        <label class="switch"><input id="showUnmasked" type="checkbox"><span class="slider"></span></label>
+      </div>
     </div>
 
-    <button class="cta" id="panel">Open Dashboard</button>
+    <button class="cta" id="panel">
+      <span>Open Dashboard</span>
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M7 17 17 7"/><path d="M8 7h9v9"/>
+      </svg>
+    </button>
 
-    <details>
-      <summary>System status</summary>
-      <div class="health-grid">
-        <span>Site connected</span><b id="h-site">—</b>
-        <span>Editor detected</span><b id="h-editor">—</b>
-        <span>Detection engine</span><b id="h-engine">—</b>
-        <span>Highlight overlay</span><b id="h-overlay">—</b>
-        <span>Send protection</span><b id="h-request">—</b>
-        <span>Detected in draft</span><b id="h-count">—</b>
+    <div class="foot">
+      <span>RAM key · Zero AI</span>
+      <div class="foot-actions">
+        <button class="link-btn" id="clear" hidden>Clear chat</button>
+        <button class="link-btn" id="vault-lock">Log out</button>
       </div>
-      <div class="actions">
-        <button class="ghost" id="clear">Clear chat</button>
-        <button class="ghost danger" id="wipe">Reset all</button>
-      </div>
-    </details>
-
-    <details>
-      <summary id="total">Protected items</summary>
-      <div id="entries" style="margin-top:6px"></div>
-    </details>
+    </div>
   </main>
 
-  <button class="cta" id="panel-fallback" hidden>Open Dashboard</button>
-
-  <div class="foot">100% local · Zero AI involvement · Clears on restart</div>
   <script src="popup.js"></script>
 </body>
 </html>

@@ -1,6 +1,6 @@
 type Entry={label:string,value:string,type:string,id:string,role:string}
-type Scope={entries:Entry[],chats:Record<string,string[]>,ignored:{value:string,chat:string}[],custom:string[],next:Record<string,number>,live:boolean,enabled:boolean,global:boolean,strictLabels:boolean,hint:boolean}
-function fresh():Scope{return {entries:[],chats:{},ignored:[],custom:[],next:{},live:true,enabled:true,global:true,strictLabels:false,hint:false}}
+type Scope={entries:Entry[],chats:Record<string,string[]>,ignored:{value:string,chat:string}[],custom:string[],next:Record<string,number>,live:boolean,enabled:boolean,global:boolean,strictLabels:boolean,hint:boolean,showUnmasked:boolean}
+function fresh():Scope{return {entries:[],chats:{},ignored:[],custom:[],next:{},live:true,enabled:true,global:true,strictLabels:false,hint:false,showUnmasked:true}}
 function norm(s:string){return s.normalize('NFKC').trim().toLowerCase()}
 function promote(s:Scope,from:string,to:string){
  if((!from.startsWith('pending:')&&!from.startsWith('chat:local-'))||!to.startsWith('chat:'))return

@@ -1,6 +1,6 @@
 const site=adapter(location.hostname)
 let bridge:MessagePort|null=null,nonce='',ui:any=null,editor:any=null,last='',spans:any[]=[],version=0,ready=false,timer:any,scheduled=false,observed='',responseSeq=0,finalTimer:any
-let prefs={live:true,enabled:true},path=location.pathname,temp='pending:'+crypto.randomUUID()
+let prefs:any={live:true,enabled:true,showUnmasked:true},path=location.pathname,temp='pending:'+crypto.randomUUID()
 let initialized=false,composing=false,contextInvalidated=false,engineReady=false,lastError='',lastScanAt=0,initAt=Date.now(),bridgeActive=false
 let resize:ResizeObserver|null=null,observer:MutationObserver|null=null,routeTimer:any=null,pingTimer:any=null
 
@@ -152,6 +152,7 @@ function attachBridgeListener(){
     const result=await rpc('send',pendingLive?{text,liveScan:true}:{text,spans:selected})
     if(result?.failed)return reply({reason:result?.reason||'send_failed'})
     if(result?.map&&typeof result.map==='object')labelMap=result.map
+    if(typeof result?.expiresAt==='number')ui?.setTimer?.(result.expiresAt)
     // Strip private map before posting back to main-world interceptor
     reply({output:result.output,paused:result.paused});frozen=null;observed='';schedule()
    }catch{reply({reason:'handler_error'})}
@@ -168,9 +169,16 @@ async function refresh(){
  const config=await rpc('config')
  if(!config||config.failed)return
  prefs=config
+ ui?.setTimer?.(config.expiresAt||0)
  bridge?.postMessage({pf:'mode',nonce,paused:!prefs.enabled})
  scanLater(true);schedule()
- if(prefs.enabled)await refreshLabelMap([],true)
+ if(!prefs.enabled||prefs.showUnmasked===false){
+  remaskAll()
+  return
+ }
+ await refreshLabelMap([],true)
+ setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},800)
+ setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},2000)
 }
 function health(){
  const overlay=ui?.status?.()||{connected:false,boxes:0,count:0,theme:'light'}
@@ -217,7 +225,19 @@ function findLatestReply(){
  }
  return null
 }
-let unmasking=false,labelMap:Record<string,string>={},pendingUnmaskNodes=new Set<any>(),waitingForMap=new Set<any>(),unmaskRaf=false,mapFetching=false,mapLoaded=false
+let unmasking=false,labelMap:Record<string,string>={},pendingUnmaskNodes=new Set<any>(),waitingForMap=new Set<any>(),unmaskedOriginals=new Map<any,string>(),unmaskRaf=false,mapFetching=false,mapLoaded=false
+function remaskAll(){
+ if(!unmaskedOriginals.size)return
+ unmasking=true
+ try{
+  for(const [node,raw] of [...unmaskedOriginals.entries()]){
+   if(node.isConnected===false){unmaskedOriginals.delete(node);continue}
+   if(node.data!==raw)node.data=raw
+  }
+ }finally{
+  unmasking=false
+ }
+}
 const CODE_TAGS=/^(?:CODE|PRE|TEXTAREA|INPUT|SCRIPT|STYLE)$/
 const PLACEHOLDER_GLOBAL=/\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\]/g
 function skipUnmask(node:any){
@@ -231,6 +251,7 @@ function skipUnmask(node:any){
  return false
 }
 function applyCachedMap(node:any):boolean{
+ if(prefs.showUnmasked===false)return false
  const t=node?.data||''
  if(!t||t.indexOf('[')<0||skipUnmask(node))return false
  if(!PLACEHOLDER_RE.test(t))return false
@@ -241,6 +262,7 @@ function applyCachedMap(node:any):boolean{
   return tok
  })
  if(next!==t){
+  unmaskedOriginals.set(node,t)
   unmasking=true
   try{node.data=next}finally{unmasking=false}
  }

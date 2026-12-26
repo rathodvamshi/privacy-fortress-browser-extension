@@ -17,8 +17,8 @@ function conversation(a        ,path       ){
 }
 
                                                                         
-                                                                                                                                                                                                                        
-function fresh()      {return {entries:[],chats:{},ignored:[],custom:[],next:{},live:true,enabled:true,global:true,strictLabels:false,hint:false}}
+                                                                                                                                                                                                                                             
+function fresh()      {return {entries:[],chats:{},ignored:[],custom:[],next:{},live:true,enabled:true,global:true,strictLabels:false,hint:false,showUnmasked:true}}
 function norm(s       ){return s.normalize('NFKC').trim().toLowerCase()}
 function promote(s      ,from       ,to       ){
  if((!from.startsWith('pending:')&&!from.startsWith('chat:local-'))||!to.startsWith('chat:'))return
@@ -76,148 +76,167 @@ function restore(s      ,chat       ,text       ){
 }
 
 const $=(id       )=>document.getElementById(id)
-function openDashboard(){
+
+$('panel').onclick=()=>{
  chrome.tabs.create({url:chrome.runtime.getURL('index.html')})
   .catch(()=>{const s=$('status');if(s)s.textContent='Could not open dashboard tab.'})
 }
-$('panel').onclick=openDashboard
-$('panel-fallback').onclick=openDashboard
 
-function setFlag(id       ,label       ,cls       ){
- const el=$(id)
- if(!el)return
- el.textContent=label
- el.className=cls
+function isValidEmail(email       ){
+ return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
 }
-function setBadge(text       ,cls       ){
- const b=$('badge')
- if(!b)return
- b.textContent=text
- b.className='badge'+(cls?' '+cls:'')
+
+function showAuth(show        ){
+ $('auth-view').hidden=!show
+ $('app-view').hidden=show
 }
-function renderHealth(h    ,workerReady        ,enabled        ,live        ){
- $('stats').hidden=false
+function setState(cls              ,title       ,detail       ){
+ const wrap=$('dot-wrap')
+ if(wrap)wrap.className='dot-wrap'+(cls?' '+cls:'')
+ const over=$('overall')
+ if(over)over.textContent=title
+ const st=$('status')
+ if(st)st.textContent=detail
+}
+function renderStatus(h    ,workerReady        ,enabled        ){
  if(!h){
-  setFlag('h-site','No','err')
-  setFlag('h-editor','No','err')
-  setFlag('h-engine',workerReady?'Ready':'Error',workerReady?'ok':'err')
-  setFlag('h-overlay','No','err')
-  setFlag('h-request','No','err')
-  setFlag('h-count','—','warn')
-  setFlag('s-engine',workerReady?'Ready':'Error',workerReady?'ok':'err')
-  setFlag('s-live','Off','warn')
-  setFlag('s-count','—','warn')
-  setBadge('Refresh','err')
-  $('overall').textContent='Refresh this tab to connect'
-  $('overall').className='err'
+  setState('err','Refresh this tab','Reconnect to resume protection')
   return
  }
  const eng=workerReady&&h.engineReady
  const count=h.lastScanCount??0
- setFlag('h-site',h.connected?'Yes':'No',h.connected?'ok':'err')
- setFlag('h-editor',h.editorDetected?'Yes'+(h.editorTag?' ('+h.editorTag+')':''):'No',h.editorDetected?'ok':'warn')
- setFlag('h-engine',eng?'Ready':'Error',eng?'ok':'err')
- setFlag('h-overlay',h.overlayActive?'Active':'Off',h.overlayActive?'ok':'err')
- setFlag('h-request',h.requestProtectionReady?'Ready':'Off',h.requestProtectionReady?'ok':'err')
- setFlag('h-count',String(count),count>0?'ok':'')
- setFlag('s-engine',eng?'Ready':'Error',eng?'ok':'err')
- setFlag('s-live',enabled&&live?'On':'Off',enabled&&live?'ok':'warn')
- setFlag('s-count',String(count),count>0?'ok':'')
- if(!enabled){
-  setBadge('Paused','warn')
-  $('overall').textContent='Protection is paused'
-  $('overall').className='warn'
-  $('status').textContent='Messages can be sent without masking.'
- }else if(h.contextInvalidated){
-  setBadge('Reload','err')
-  $('overall').textContent='Extension updated — refresh tab'
-  $('overall').className='err'
-  $('status').textContent='Reload this page to resume live protection.'
- }else if(!h.connected||!eng||!h.overlayActive||!h.requestProtectionReady){
-  setBadge('Issue','err')
-  $('overall').textContent='Protection needs a quick refresh'
-  $('overall').className='err'
-  $('status').textContent='Check System status below for details.'
- }else if(!h.editorDetected){
-  setBadge('Waiting','warn')
-  $('overall').textContent='Waiting for chat box'
-  $('overall').className='warn'
-  $('status').textContent='Click into the message box to start scanning.'
- }else{
-  setBadge('Active','ok')
-  $('overall').textContent='Protecting your prompt locally'
-  $('overall').className='ok'
-  $('status').textContent=count>0?count+' detail'+(count===1?'':'s')+' detected in your current draft.':'Detected details are masked before sending.'
- }
+ if(!enabled)setState('','Paused','Messages are sent without masking')
+ else if(h.contextInvalidated)setState('err','Refresh this tab','Extension updated in the background')
+ else if(!h.connected||!eng||!h.overlayActive||!h.requestProtectionReady)setState('err','Needs refresh','A protection component is offline')
+ else if(!h.editorDetected)setState('','Standby','Open a chat box to start scanning')
+ else if(count>0)setState('ok','Protected',count+' detail'+(count===1?'':'s')+' detected in this draft')
+ else setState('ok','Protected','Private details are masked on send')
 }
+
 async function start(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
- const url=tab.url,site=adapter(new URL(url).hostname)
- if(site===generic)throw Error()
- let health    =null,chat=''
- try{
-  health=await chrome.tabs.sendMessage(tab.id,{op:'health'})
-  chat=health?.chat||''
- }catch{}
- if(!chat){
-  const where=await chrome.tabs.sendMessage(tab.id,{op:'where'})
-  chat=where?.chat||''
+ const url=tab.url||''
+ let site=generic
+ try{site=adapter(new URL(url).hostname)}catch{}
+
+ let health    =null,chat='pending:setup'
+ if(site!==generic){
+  $('site').textContent=site.hosts[0]
+  try{
+   health=await chrome.tabs.sendMessage(tab.id,{op:'health'})
+   chat=health?.chat||''
+  }catch{}
+  if(!chat){
+   try{
+    const where=await chrome.tabs.sendMessage(tab.id,{op:'where'})
+    chat=where?.chat||chat
+   }catch{}
+  }
  }
- $('controls').hidden=false
- $('panel-fallback').hidden=true
- $('site').textContent=site.hosts[0]+' · RAM only'
- const list=(parent       ,label       ,value       ,fn    )=>{
-  const row=document.createElement('div');row.className='list-item'
-  const name=document.createElement('span');name.textContent=label
-  const show=document.createElement('button');show.className='mini';show.textContent='Show'
-  const remove=document.createElement('button');remove.className='mini';remove.textContent='Delete'
-  show.onclick=()=>{const reveal=show.textContent==='Show';name.textContent=reveal?value:label;show.textContent=reveal?'Hide':'Show'}
-  remove.onclick=fn
-  row.append(name,show,remove)
-  $(parent).append(row)
- }
- let workerReady=false
- async function load(op='read',fields={}){
-  const s=await chrome.runtime.sendMessage({op,url,chat,...fields})
-  if(!s||s.failed){
-   workerReady=false
-   setBadge('Issue','err')
-   $('overall').textContent='Memory unavailable'
-   $('overall').className='err'
-   $('status').textContent='Refresh this tab to reconnect.'
-   renderHealth(health,false,false,false)
+
+ async function loadControls(op='read',fields={}){
+  if(site===generic){
+   $('controls').hidden=true
+   $('clear').hidden=true
+   setState('','Standby','Open a supported AI chat to protect')
    return
   }
-  workerReady=true
-  for(const field of ['enabled','live']){
+  const s=await chrome.runtime.sendMessage({op,url,chat,...fields})
+  if(!s||s.failed){
+   setState('err','Memory unavailable','Refresh this tab to reconnect')
+   return
+  }
+  $('controls').hidden=false
+  $('clear').hidden=false
+  for(const field of ['enabled','live','showUnmasked']){
    const el=$(field)                    
    if(!el)continue
-   el.checked=s[field]
-   el.onchange=()=>load('setting',{field,value:el.checked})
+   el.checked=field==='showUnmasked'?s[field]!==false:s[field]
+   el.onchange=()=>loadControls('setting',{field,value:el.checked})
   }
   try{health=await chrome.tabs.sendMessage(tab.id,{op:'health'})}catch{}
-  renderHealth(health,workerReady,s.enabled,s.live)
-  $('total').textContent='Protected items ('+s.entries.length+')'
-  const box=$('entries')
-  box.replaceChildren()
-  if(!s.entries.length){
-   const empty=document.createElement('small')
-   empty.textContent='No labels saved in this session yet.'
-   empty.style.color='var(--muted)'
-   box.append(empty)
-  }else{
-   for(const e of s.entries.slice(0,50))list('entries',e.label,e.value,()=>load('remove',{label:e.label}))
+  renderStatus(health,true,s.enabled)
+ }
+
+ let rawEmail='',emailVisible=true
+ function maskEmail(email       ){
+  const idx=email.indexOf('@')
+  if(idx<=1)return '••••••••'
+  return email.slice(0,2)+'••••••'+email.slice(idx)
+ }
+ function renderAcctLabel(offline        ){
+  const prefix=offline?'Offline · ':''
+  const display=rawEmail?(emailVisible?rawEmail:maskEmail(rawEmail)):'Vault active'
+  $('acct-label').textContent=prefix+display
+  const btn=$('acct-eye')
+  if(btn)btn.title=emailVisible?'Hide email':'Show email'
+  const icon=$('eye-icon')
+  if(icon){
+   icon.innerHTML=emailVisible
+    ?'<path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-6.5 0-10-7-10-7a21.8 21.8 0 0 1 5.06-5.94"/><path d="M9.9 4.24A10.94 10.94 0 0 1 12 5c6.5 0 10 7 10 7a21.8 21.8 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/>'
+    :'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'
   }
  }
- $('clear').onclick=()=>{if(confirm('Clear saved labels for this chat?'))load('clear')}
- $('wipe').onclick=()=>{if(confirm('Reset all saved labels and settings for this site?'))load('wipe')}
- await load()
+ let lastOffline=false
+ $('acct-eye').onclick=()=>{
+  emailVisible=!emailVisible
+  renderAcctLabel(lastOffline)
+ }
+ async function syncView(){
+  if(site===generic){
+   showAuth(true)
+   $('vault-err').textContent=''
+   return
+  }
+  const vs=await chrome.runtime.sendMessage({op:'vaultStatus',url,chat})
+  if(vs?.unlocked){
+   showAuth(false)
+   rawEmail=vs.accountLabel||''
+   lastOffline=!!vs.offline
+   renderAcctLabel(lastOffline)
+   await loadControls()
+  }else{
+   showAuth(true)
+  }
+ }
+
+ $('vault-unlock').onclick=async()=>{
+  const account=($('vault-account')                    ).value.trim().toLowerCase()
+  const err=$('vault-err')
+  if(!isValidEmail(account)){
+   err.textContent='Enter the valid email you use in your AI account.'
+   return
+  }
+  if(site===generic){
+   err.textContent='Open ChatGPT, Claude, Gemini, Perplexity or Copilot first.'
+   return
+  }
+  err.textContent=''
+  const btn=$('vault-unlock')                     
+  btn.disabled=true
+  btn.textContent='Signing in…'
+  const res=await chrome.runtime.sendMessage({op:'vaultUnlock',url,chat,account})
+  btn.disabled=false
+  btn.textContent='Sign In'
+  if(!res||res.failed){
+   err.textContent=res?.reason||'Could not sign in.'
+   return
+  }
+  await syncView()
+ }
+
+ $('vault-lock').onclick=async()=>{
+  if(site!==generic)await chrome.runtime.sendMessage({op:'vaultLock',url,chat})
+  showAuth(true)
+ }
+
+ $('clear').onclick=()=>{
+  if(confirm('Clear saved labels for this chat?'))loadControls('clear')
+ }
+
+ await syncView()
 }
-start().catch(()=>{
- setBadge('Standby','')
- $('overall').textContent='Open a supported chat'
- $('status').textContent='Use the dashboard for private drafting on any site.'
- $('panel-fallback').hidden=false
-})
+
+start().catch(()=>showAuth(true))
 
 })()
