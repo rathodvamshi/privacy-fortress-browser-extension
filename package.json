@@ -1,0 +1,16 @@
+{
+  "name": "privacy-fortress",
+  "version": "0.16.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "test:v2": "node v2-check.mjs"
+  },
+  "dependencies": {
+    "gliner": "^0.0.19"
+  },
+  "devDependencies": {
+    "esbuild": "^0.28.2"
+  }
+}
