@@ -32,6 +32,7 @@ function detect(text){
  find(/\b[A-Z]{5}\d{4}[A-Z]\b/gi,'PAN','Tax identifier pattern',35)
  find(/(?:account|a\/c|acc)(?:\s*(?:number|no\.?))?\s*(?:is|was|[:=])?\s*(\d(?:[ -]?\d){5,19})(?!\d)/gi,'ACCOUNT','Account context',33)
  find(/(?<!\d)(?:\+?91[ -]?)?[6-9](?:[ -]?\d){9}(?![ -]?\d)/g,'PHONE','Indian phone pattern',25)
+ find(/\b(?:phone|mobile|cell|contact|tel|whatsapp)(?:\s*(?:number|num|no\.?))?\s*(?:is|was|[:=])\s*(\+?\d(?:[ \t.-]*\d){6,15})(?!\d)/gi,'PHONE','Phone number context',28)
  find(/(?<!\d)\+?\d(?:[ -]?\d){9,18}(?!\d)/g,'ID','Long identifier',20)
  find(/(?:dob|date of birth|born on)\s*(?:is|was|[:=])?\s*(\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4})/gi,'DOB','Birth date',25)
  find(/(?:my address|my addr|i live at)\s*(?:is|was|[:=])?\s*([^\n;.!?]+)/gi,'ADDRESS','Private address',45)

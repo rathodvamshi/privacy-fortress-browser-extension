@@ -13,12 +13,6 @@ function forget(s:Scope,chat:string){
  const used=new Set(Object.values(s.chats).flat())
  s.entries=s.entries.filter(e=>used.has(e.label))
 }
-function active(s:Scope,chat:string,rows:any[]){
- if(!s.ignored.length)return rows.filter(r=>r.action!=='keep'||r.manual)
- const skip=new Set()
- for(const i of s.ignored)if(!i.chat||i.chat===chat)skip.add(i.value)
- return rows.filter(r=>(r.action!=='keep'||r.manual)&&!skip.has(r.value))
-}
 function entryTag(type:string){return type.toLowerCase().replace(/_/g,'')}
 function entryIdentity(r:any){
  const tag=entryTag(r.type)
