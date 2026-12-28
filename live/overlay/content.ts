@@ -1,5 +1,5 @@
 const site=adapter(location.hostname)
-let bridge:MessagePort|null=null,nonce='',ui:any=null,editor:any=null,last='',spans:any[]=[],version=0,ready=false,timer:any,scheduled=false,observed='',responseSeq=0,finalTimer:any
+let bridge:MessagePort|null=null,nonce='',ui:any=null,editor:any=null,last='',spans:any[]=[],version=0,ready=false,timer:any,scheduled=false,responseSeq=0,finalTimer:any
 let prefs:any={live:true,enabled:true,showUnmasked:true},path=location.pathname,temp='pending:'+crypto.randomUUID()
 let initialized=false,composing=false,contextInvalidated=false,engineReady=false,lastError='',lastScanAt=0,initAt=Date.now(),bridgeActive=false
 let resize:ResizeObserver|null=null,observer:MutationObserver|null=null,routeTimer:any=null,pingTimer:any=null
@@ -131,9 +131,8 @@ function attachBridgeListener(){
   if(pingTimer){clearInterval(pingTimer);pingTimer=null}
   bridge.onmessage=async({data})=>{
    if(data.pf==='blocked'){
-    const r=data.reason||'verify_failed'
-    const msg=r==='unsupported_transport'?'Send blocked: unsupported request format. Use the private editor.':r==='timeout'?'Send blocked: privacy scan timed out. Try again.':'Send blocked ('+r+'). Check the draft or refresh.'
-    ui?.note(msg,undefined,8000)
+    const r=data.reason||'scan_skipped'
+    ui?.note('Privacy scan skipped ('+r+'). Message sent normally.',undefined,4500)
     return
    }
    if(data.pf!=='request')return
@@ -147,14 +146,13 @@ function attachBridgeListener(){
     const sameChat=frozen&&(frozen.chat===session()||frozen.chat.startsWith('pending:')||frozen.chat.startsWith('chat:local-'))
     const saved=frozen&&sameDraft(frozen.text,text)&&sameChat&&Date.now()-frozen.time<15000
     const selected=current&&ready&&sameDraft(last,text)?spans:saved?frozen.spans:null
-    const pendingLive=prefs.live&&!selected&&!!(current||saved)
-    if(prefs.live&&!selected&&!pendingLive)return reply({reason:'draft_mismatch'})
-    const result=await rpc('send',pendingLive?{text,liveScan:true}:{text,spans:selected})
+    // Always scan live if cached draft spans don't match (e.g. editor already cleared on send)
+    const result=await rpc('send',selected?{text,spans:selected}:{text,liveScan:true})
     if(result?.failed)return reply({reason:result?.reason||'send_failed'})
-    if(result?.map&&typeof result.map==='object')labelMap=result.map
-    if(typeof result?.expiresAt==='number')ui?.setTimer?.(result.expiresAt)
+    if(result?.map&&typeof result.map==='object'){labelMap=result.map;mapLoaded=true;if(typeof result.mapVersion==='number')mapVersion=result.mapVersion}
+    if(typeof result?.expiresAt==='number')ui?.setTimer?.(prefs.enabled&&result.expiresAt>Date.now()?result.expiresAt:0)
     // Strip private map before posting back to main-world interceptor
-    reply({output:result.output,paused:result.paused});frozen=null;observed='';schedule()
+    reply({output:result.output,paused:result.paused});frozen=null;schedule()
    }catch{reply({reason:'handler_error'})}
   }
   bridge.postMessage({pf:'mode',nonce,paused:!prefs.enabled})
@@ -165,18 +163,18 @@ function requestBridge(){
  try{window.postMessage({pf:'ping'},location.origin)}catch{}
 }
 async function refresh(){
- frozen=null;ready=false;version++;observed='';responseSeq++;labelMap={};mapLoaded=false;pendingUnmaskNodes.clear();waitingForMap.clear();ui?.clear();ui?.show('','')
+ frozen=null;ready=false;version++;responseSeq++;labelMap={};mapLoaded=false;mapVersion=-1;pendingUnmaskNodes.clear();waitingForMap.clear();ui?.clear();ui?.show('','')
  const config=await rpc('config')
- if(!config||config.failed)return
+ if(!config||config.failed){ui?.setTimer?.(0);return}
  prefs=config
- ui?.setTimer?.(config.expiresAt||0)
+ ui?.setTimer?.(prefs.enabled&&config.expiresAt>Date.now()?config.expiresAt:0)
  bridge?.postMessage({pf:'mode',nonce,paused:!prefs.enabled})
  scanLater(true);schedule()
  if(!prefs.enabled||prefs.showUnmasked===false){
   remaskAll()
   return
  }
- await refreshLabelMap([],true)
+ await refreshLabelMap([],true,true)
  setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},800)
  setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},2000)
 }
@@ -207,25 +205,13 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  else if(m.op==='refresh')refresh()
 })
 const PLACEHOLDER_RE=/\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\]/
-function findLatestReply(){
- const nodes=[...document.querySelectorAll(site.replies)]
- if(nodes.length)return nodes[nodes.length-1]
- // Fallback if site DOM omits known assistant attributes
- const candidates=[...document.querySelectorAll('main p, main div, main article, [role="main"] p, [role="main"] div')].filter((el:any)=>{
-  if(editor&&(el===editor||el.contains?.(editor)||editor.contains?.(el)))return false
-  if(el.closest?.('[data-message-author-role="user"],[data-turn="user"]'))return false
-  const t=el.innerText||''
-  return t.length>0&&t.length<50000&&PLACEHOLDER_RE.test(t)
- })
- // Prefer the deepest (smallest) matching element in the latest turn
- for(let i=candidates.length-1;i>=0;i--){
-  const el:any=candidates[i]
-  const hasChildMatch=candidates.some(other=>other!==el&&el.contains?.(other))
-  if(!hasChildMatch)return el
- }
- return null
+let unmasking=false,labelMap:Record<string,string>={},pendingUnmaskNodes=new Set<any>(),waitingForMap=new Set<any>(),unmaskedOriginals=new Map<any,string>(),unmaskRaf=false,mapFetching=false,mapLoaded=false,mapVersion=-1
+function mapDiffers(next:Record<string,string>){
+ const a=Object.keys(labelMap),b=Object.keys(next)
+ if(a.length!==b.length)return true
+ for(const k of b)if(labelMap[k]!==next[k])return true
+ return false
 }
-let unmasking=false,labelMap:Record<string,string>={},pendingUnmaskNodes=new Set<any>(),waitingForMap=new Set<any>(),unmaskedOriginals=new Map<any,string>(),unmaskRaf=false,mapFetching=false,mapLoaded=false
 function remaskAll(){
  if(!unmaskedOriginals.size)return
  unmasking=true
@@ -238,14 +224,18 @@ function remaskAll(){
   unmasking=false
  }
 }
-const CODE_TAGS=/^(?:CODE|PRE|TEXTAREA|INPUT|SCRIPT|STYLE)$/
+const CODE_TAGS=/^(?:PRE|TEXTAREA|INPUT|SCRIPT|STYLE)$/
 const PLACEHOLDER_GLOBAL=/\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\]/g
+const PURE_TOKEN_RE=/^\s*(?:\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\])\s*$/
 function skipUnmask(node:any){
  if(!node)return true
  if(editor&&(node===editor||editor.contains?.(node)||node.contains?.(editor)))return true
  let p=node.parentElement
  while(p){
   if(CODE_TAGS.test(p.tagName||'')||p.isContentEditable)return true
+  // Unmask inline <code>[person5]</code> when ChatGPT wraps a placeholder in backticks,
+  // while still leaving real inline code (e.g. `arr[0]`) completely untouched.
+  if(p.tagName==='CODE'&&!PURE_TOKEN_RE.test(node.data||''))return true
   p=p.parentElement
  }
  return false
@@ -268,21 +258,32 @@ function applyCachedMap(node:any):boolean{
  }
  return missing
 }
-async function refreshLabelMap(triggerNodes:any[]=[],fullScan=false){
+ async function refreshLabelMap(triggerNodes:any[]=[],fullScan=false,forcePull=false){
  for(const n of triggerNodes)waitingForMap.add(n)
  if(mapFetching||!prefs.enabled)return
  mapFetching=true
  try{
-  const res=await rpc('restore',{text:'',withMap:true})
+  const mustPull=forcePull||triggerNodes.length>0
+  const res=await rpc('restore',{text:'',withMap:true,forcePull:mustPull,mapVersion:(!mustPull&&mapLoaded)?mapVersion:undefined})
+  if(res?.unchanged){
+   if(waitingForMap.size){
+    const rest=[...waitingForMap];waitingForMap.clear()
+    for(const n of rest)if(n&&n.isConnected!==false)applyCachedMap(n)
+   }
+   return
+  }
   if(res?.map&&typeof res.map==='object'){
+   const first=!mapLoaded
+   const changed=first||mapDiffers(res.map)
    labelMap=res.map
    mapLoaded=true
+   if(typeof res.mapVersion==='number')mapVersion=res.mapVersion
    const list=[...waitingForMap]
    waitingForMap.clear()
    for(const n of list){
     if(n&&n.isConnected!==false)applyCachedMap(n)
    }
-   if(fullScan)scanAllUnmask()
+   if(fullScan&&changed)scanAllUnmask()
   }
  }finally{
   mapFetching=false
@@ -349,6 +350,7 @@ async function renderReply(node:any,text:string,done=false){
  }
  const response=await rpc('restore',{text:stable.slice(0,50000)})
  if(ticket!==responseSeq||!node.isConnected)return
+ if(typeof response?.expiresAt==='number'&&response.expiresAt>Date.now())ui?.setTimer?.(response.expiresAt)
  const value=response?.value
  if(value&&value!==stable){
   ui.show(value,session()+':'+document.querySelectorAll(site.replies).length)
@@ -372,7 +374,10 @@ function update(){
   }else{
    frozen=null
   }
-  observed='';responseSeq++;ui.show('','');scanLater()
+  responseSeq++;ui.show('','');scanLater()
+  rpc('config').then(cfg=>{
+   if(cfg&&!cfg.failed){prefs=cfg;ui?.setTimer?.(prefs.enabled&&cfg.expiresAt>Date.now()?cfg.expiresAt:0)}
+  }).catch(()=>{})
  }
  const target=findEditor()
  if(target!==editor){
@@ -429,11 +434,25 @@ function init(){
    }
    if(pendingUnmaskNodes.size)scheduleUnmask()
   }
-  schedule()
+  if(path!==location.pathname||!editor||editor.isConnected===false)schedule()
  })
  observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true})
  window.addEventListener('popstate',schedule)
  window.addEventListener('pageshow',schedule)
+ document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&prefs.enabled&&prefs.showUnmasked!==false)refreshLabelMap([],true,true)
+ })
+ window.addEventListener('focus',()=>{
+  if(prefs.enabled&&prefs.showUnmasked!==false)refreshLabelMap([],true,true)
+ })
+ let lastPollAt=Date.now()
+ setInterval(()=>{
+  if(document.visibilityState!=='visible'||!prefs.enabled||prefs.showUnmasked===false)return
+  const gap=prefs.liveSync?60000:20000
+  if(Date.now()-lastPollAt<gap)return
+  lastPollAt=Date.now()
+  refreshLabelMap([],true,false)
+ },20000)
  routeTimer=setInterval(()=>{if(path!==location.pathname)schedule()},650)
  let pings=0
  pingTimer=setInterval(()=>{
@@ -442,6 +461,9 @@ function init(){
  },300)
  requestBridge()
  update();refresh()
+ const idlePrewarm=()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&!mapLoaded)refreshLabelMap([],true,false)}
+ if(typeof requestIdleCallback==='function')requestIdleCallback(idlePrewarm,{timeout:1500})
+ else if(typeof setTimeout==='function')setTimeout(idlePrewarm,800)
 }
 if(document.documentElement)init()
 else document.addEventListener('DOMContentLoaded',init,{once:true})

@@ -1,5 +1,4 @@
 (()=>{"use strict";
-                                                                                                    
 const generic        ={key:'generic',hosts:[],input:'textarea,[contenteditable=true]',replies:'[data-message-author-role=assistant]',path:/^\/chat\/([^/]+)/,endpoint:/$^/}
 const sites          =[
  {key:'chatgpt',hosts:['chatgpt.com','chat.openai.com'],input:'#prompt-textarea,#mobile-composer-prompt,textarea[data-mobile-composer-prompt],textarea[name="prompt"],div.ProseMirror[contenteditable="true"],[data-lexical-editor="true"][contenteditable="true"],div[contenteditable="true"][role="textbox"]',replies:'[data-message-author-role="assistant"] .markdown,article[data-turn="assistant"] .markdown,[data-message-author-role="assistant"],[data-turn="assistant"],main .markdown,main [class*="prose"]',path:/\/c\/([^/]+)/,endpoint:/\/(?:f\/)?conversation\/?$/},
@@ -15,8 +14,6 @@ function conversation(a        ,path       ){
  try{return decodeURIComponent(raw).replace(/[^\w.-]/g,'_').slice(0,240)}
  catch{return raw.replace(/[^\w.-]/g,'_').slice(0,240)}
 }
-
-// Handle only recognized text locations. Leave all earlier turns untouched.
 function decodeBody(body    )                                                  {
  if(typeof body==='string')return {text:body,kind:'string'}
  if(typeof URLSearchParams!=='undefined'&&body instanceof URLSearchParams)return {text:body.toString(),kind:'params'}
@@ -30,6 +27,7 @@ function decodeBody(body    )                                                  {
 }
 function encodeBody(value       ,kind                          ){
  if(kind==='bytes')return new TextEncoder().encode(value)
+ if(kind==='params'&&typeof URLSearchParams!=='undefined')return new URLSearchParams(value)
  return value
 }
 function parseBody(body    ,site       ){
@@ -67,7 +65,6 @@ function holdback(text       ,done=false){
  return text.replace(/\[{1,2}(?:PII:?)?[a-z_0-9]{0,32}\]?$/i,tail=>tail.endsWith(']')&&!tail.startsWith('[[')?tail:'')
 }
 const PALETTE=[
- // Refined, low-glare pastel glass tones (dark / light RGB) — distinct, never neon
  {type:'PERSON',d:'103,191,235',l:'14,116,176'},    // Soft Sky
  {type:'ORG',d:'176,154,238',l:'109,62,196'},       // Muted Lavender
  {type:'EMAIL',d:'228,187,108',l:'161,102,28'},     // Warm Sand
@@ -154,8 +151,11 @@ function layer(){
   +'.tip{position:fixed;pointer-events:none;z-index:5;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:500;line-height:1.2;white-space:nowrap;color:#f8fafc;background:rgba(20,24,30,0.92);box-shadow:0 4px 12px rgba(0,0,0,0.26);backdrop-filter:blur(8px);transform:translate(-50%,-100%);opacity:0;transition:opacity 120ms ease}'
   +'.tip.light{color:#182026;background:rgba(255,255,255,0.94);box-shadow:0 4px 12px rgba(0,0,0,0.14)}'
   +'.tip.show{opacity:1}'
-  +'.timer{position:fixed;right:16px;bottom:14px;pointer-events:none;z-index:4;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:rgba(255,255,255,0.92);background:rgba(10,10,10,0.72);border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(12px);box-shadow:0 2px 10px rgba(0,0,0,0.28)}'
+  +'.timer{position:fixed;right:16px;bottom:14px;pointer-events:none;z-index:4;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:rgba(255,255,255,0.92);background:rgba(10,10,10,0.72);border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(12px);box-shadow:0 2px 10px rgba(0,0,0,0.28);transition:color 180ms ease,border-color 180ms ease,background-color 180ms ease}'
+  +'.timer[hidden]{display:none}'
   +'.timer.light{color:#09090b;background:rgba(255,255,255,0.82);border-color:rgba(0,0,0,0.10);box-shadow:0 2px 10px rgba(0,0,0,0.08)}'
+  +'.timer.warn{color:#fde68a;border-color:rgba(245,158,11,0.45)}'
+  +'.timer.light.warn{color:#b45309;border-color:rgba(217,119,6,0.45)}'
   +'.timer i{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:0.85}'
   +'.toast{left:50%;top:14px;transform:translateX(-50%);max-width:92vw;background:rgba(16,76,64,0.92);color:#fff;padding:6px 12px;border-radius:15px;box-shadow:0 4px 16px rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.18);z-index:5;pointer-events:auto;backdrop-filter:blur(8px)}'
   +'.dark .toast{background:rgba(15,23,42,0.88);color:#f1f5f9;border-color:rgba(255,255,255,0.16)}'
@@ -187,21 +187,30 @@ function layer(){
  const clockDot=document.createElement('i'),clockText=document.createElement('span')
  clock.append(clockDot,clockText)
  let expiresAt=0,clockTimer    =null
+ function stopClock(){
+  if(clockTimer!==null&&typeof clearInterval==='function')clearInterval(clockTimer)
+  clockTimer=null
+ }
  function renderClock(){
-  if(!expiresAt){clock.hidden=true;return}
-  const left=Math.max(0,expiresAt-Date.now())
-  if(left<=0){clock.hidden=true;return}
+  const left=expiresAt?Math.max(0,expiresAt-Date.now()):0
+  if(left<=0){
+   expiresAt=0
+   stopClock()
+   clockText.textContent=''
+   clock.hidden=true
+   return
+  }
   const s=Math.ceil(left/1000),m=Math.floor(s/60),r=s%60
-  clock.className=detectDark()?'timer':'timer light'
+  const warn=left<=120000
+  clock.className=(detectDark()?'timer':'timer light')+(warn?' warn':'')
   clockText.textContent=String(m).padStart(2,'0')+':'+String(r).padStart(2,'0')
   clock.hidden=false
  }
  function setTimer(ts       ){
-  expiresAt=ts||0
-  if(typeof clearInterval==='function')clearInterval(clockTimer)
-  clockTimer=null
+  expiresAt=typeof ts==='number'&&ts>Date.now()?ts:0
+  stopClock()
   renderClock()
-  if(expiresAt>Date.now()&&typeof setInterval==='function')clockTimer=setInterval(renderClock,1000)
+  if(expiresAt&&typeof setInterval==='function')clockTimer=setInterval(renderClock,1000)
  }
  function showTip(){
   const vw=typeof innerWidth==='number'?innerWidth:9999
@@ -219,7 +228,6 @@ function layer(){
    usedSlots.add(existing)
    return existing
   }
-  // Prefer semantic hue if free; otherwise pick next unused palette slot deterministically
   const pref=PALETTE.findIndex(p=>p.type===type)
   if(pref>=0&&!usedSlots.has(pref)){
    colorSlots.set(valueKey,pref)
@@ -424,11 +432,10 @@ function layer(){
  return {clear,note,draw,show,ensureMounted,status,setTimer}
 }
 const site=adapter(location.hostname)
-let bridge                 =null,nonce='',ui    =null,editor    =null,last='',spans      =[],version=0,ready=false,timer    ,scheduled=false,observed='',responseSeq=0,finalTimer    
+let bridge                 =null,nonce='',ui    =null,editor    =null,last='',spans      =[],version=0,ready=false,timer    ,scheduled=false,responseSeq=0,finalTimer
 let prefs    ={live:true,enabled:true,showUnmasked:true},path=location.pathname,temp='pending:'+crypto.randomUUID()
 let initialized=false,composing=false,contextInvalidated=false,engineReady=false,lastError='',lastScanAt=0,initAt=Date.now(),bridgeActive=false
 let resize                    =null,observer                      =null,routeTimer    =null,pingTimer    =null
-
 function session(){
  const id=conversation(site,location.pathname)
  return id?'chat:'+id:temp
@@ -556,9 +563,8 @@ function attachBridgeListener(){
   if(pingTimer){clearInterval(pingTimer);pingTimer=null}
   bridge.onmessage=async({data})=>{
    if(data.pf==='blocked'){
-    const r=data.reason||'verify_failed'
-    const msg=r==='unsupported_transport'?'Send blocked: unsupported request format. Use the private editor.':r==='timeout'?'Send blocked: privacy scan timed out. Try again.':'Send blocked ('+r+'). Check the draft or refresh.'
-    ui?.note(msg,undefined,8000)
+    const r=data.reason||'scan_skipped'
+    ui?.note('Privacy scan skipped ('+r+'). Message sent normally.',undefined,4500)
     return
    }
    if(data.pf!=='request')return
@@ -572,14 +578,11 @@ function attachBridgeListener(){
     const sameChat=frozen&&(frozen.chat===session()||frozen.chat.startsWith('pending:')||frozen.chat.startsWith('chat:local-'))
     const saved=frozen&&sameDraft(frozen.text,text)&&sameChat&&Date.now()-frozen.time<15000
     const selected=current&&ready&&sameDraft(last,text)?spans:saved?frozen.spans:null
-    const pendingLive=prefs.live&&!selected&&!!(current||saved)
-    if(prefs.live&&!selected&&!pendingLive)return reply({reason:'draft_mismatch'})
-    const result=await rpc('send',pendingLive?{text,liveScan:true}:{text,spans:selected})
+    const result=await rpc('send',selected?{text,spans:selected}:{text,liveScan:true})
     if(result?.failed)return reply({reason:result?.reason||'send_failed'})
-    if(result?.map&&typeof result.map==='object')labelMap=result.map
-    if(typeof result?.expiresAt==='number')ui?.setTimer?.(result.expiresAt)
-    // Strip private map before posting back to main-world interceptor
-    reply({output:result.output,paused:result.paused});frozen=null;observed='';schedule()
+    if(result?.map&&typeof result.map==='object'){labelMap=result.map;mapLoaded=true;if(typeof result.mapVersion==='number')mapVersion=result.mapVersion}
+    if(typeof result?.expiresAt==='number')ui?.setTimer?.(prefs.enabled&&result.expiresAt>Date.now()?result.expiresAt:0)
+    reply({output:result.output,paused:result.paused});frozen=null;schedule()
    }catch{reply({reason:'handler_error'})}
   }
   bridge.postMessage({pf:'mode',nonce,paused:!prefs.enabled})
@@ -590,18 +593,18 @@ function requestBridge(){
  try{window.postMessage({pf:'ping'},location.origin)}catch{}
 }
 async function refresh(){
- frozen=null;ready=false;version++;observed='';responseSeq++;labelMap={};mapLoaded=false;pendingUnmaskNodes.clear();waitingForMap.clear();ui?.clear();ui?.show('','')
+ frozen=null;ready=false;version++;responseSeq++;labelMap={};mapLoaded=false;mapVersion=-1;pendingUnmaskNodes.clear();waitingForMap.clear();ui?.clear();ui?.show('','')
  const config=await rpc('config')
- if(!config||config.failed)return
+ if(!config||config.failed){ui?.setTimer?.(0);return}
  prefs=config
- ui?.setTimer?.(config.expiresAt||0)
+ ui?.setTimer?.(prefs.enabled&&config.expiresAt>Date.now()?config.expiresAt:0)
  bridge?.postMessage({pf:'mode',nonce,paused:!prefs.enabled})
  scanLater(true);schedule()
  if(!prefs.enabled||prefs.showUnmasked===false){
   remaskAll()
   return
  }
- await refreshLabelMap([],true)
+ await refreshLabelMap([],true,true)
  setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},800)
  setTimeout(()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&Object.keys(labelMap).length)scanAllUnmask()},2000)
 }
@@ -632,25 +635,13 @@ chrome.runtime.onMessage.addListener((m,sender,reply)=>{
  else if(m.op==='refresh')refresh()
 })
 const PLACEHOLDER_RE=/\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\]/
-function findLatestReply(){
- const nodes=[...document.querySelectorAll(site.replies)]
- if(nodes.length)return nodes[nodes.length-1]
- // Fallback if site DOM omits known assistant attributes
- const candidates=[...document.querySelectorAll('main p, main div, main article, [role="main"] p, [role="main"] div')].filter((el    )=>{
-  if(editor&&(el===editor||el.contains?.(editor)||editor.contains?.(el)))return false
-  if(el.closest?.('[data-message-author-role="user"],[data-turn="user"]'))return false
-  const t=el.innerText||''
-  return t.length>0&&t.length<50000&&PLACEHOLDER_RE.test(t)
- })
- // Prefer the deepest (smallest) matching element in the latest turn
- for(let i=candidates.length-1;i>=0;i--){
-  const el    =candidates[i]
-  const hasChildMatch=candidates.some(other=>other!==el&&el.contains?.(other))
-  if(!hasChildMatch)return el
- }
- return null
+let unmasking=false,labelMap                      ={},pendingUnmaskNodes=new Set     (),waitingForMap=new Set     (),unmaskedOriginals=new Map            (),unmaskRaf=false,mapFetching=false,mapLoaded=false,mapVersion=-1
+function mapDiffers(next                      ){
+ const a=Object.keys(labelMap),b=Object.keys(next)
+ if(a.length!==b.length)return true
+ for(const k of b)if(labelMap[k]!==next[k])return true
+ return false
 }
-let unmasking=false,labelMap                      ={},pendingUnmaskNodes=new Set     (),waitingForMap=new Set     (),unmaskedOriginals=new Map            (),unmaskRaf=false,mapFetching=false,mapLoaded=false
 function remaskAll(){
  if(!unmaskedOriginals.size)return
  unmasking=true
@@ -663,14 +654,16 @@ function remaskAll(){
   unmasking=false
  }
 }
-const CODE_TAGS=/^(?:CODE|PRE|TEXTAREA|INPUT|SCRIPT|STYLE)$/
+const CODE_TAGS=/^(?:PRE|TEXTAREA|INPUT|SCRIPT|STYLE)$/
 const PLACEHOLDER_GLOBAL=/\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\]/g
+const PURE_TOKEN_RE=/^\s*(?:\[\[PII:[a-z]+_\d+\]\]|\[[a-z]+\d+\])\s*$/
 function skipUnmask(node    ){
  if(!node)return true
  if(editor&&(node===editor||editor.contains?.(node)||node.contains?.(editor)))return true
  let p=node.parentElement
  while(p){
   if(CODE_TAGS.test(p.tagName||'')||p.isContentEditable)return true
+  if(p.tagName==='CODE'&&!PURE_TOKEN_RE.test(node.data||''))return true
   p=p.parentElement
  }
  return false
@@ -693,21 +686,32 @@ function applyCachedMap(node    )        {
  }
  return missing
 }
-async function refreshLabelMap(triggerNodes      =[],fullScan=false){
+ async function refreshLabelMap(triggerNodes      =[],fullScan=false,forcePull=false){
  for(const n of triggerNodes)waitingForMap.add(n)
  if(mapFetching||!prefs.enabled)return
  mapFetching=true
  try{
-  const res=await rpc('restore',{text:'',withMap:true})
+  const mustPull=forcePull||triggerNodes.length>0
+  const res=await rpc('restore',{text:'',withMap:true,forcePull:mustPull,mapVersion:(!mustPull&&mapLoaded)?mapVersion:undefined})
+  if(res?.unchanged){
+   if(waitingForMap.size){
+    const rest=[...waitingForMap];waitingForMap.clear()
+    for(const n of rest)if(n&&n.isConnected!==false)applyCachedMap(n)
+   }
+   return
+  }
   if(res?.map&&typeof res.map==='object'){
+   const first=!mapLoaded
+   const changed=first||mapDiffers(res.map)
    labelMap=res.map
    mapLoaded=true
+   if(typeof res.mapVersion==='number')mapVersion=res.mapVersion
    const list=[...waitingForMap]
    waitingForMap.clear()
    for(const n of list){
     if(n&&n.isConnected!==false)applyCachedMap(n)
    }
-   if(fullScan)scanAllUnmask()
+   if(fullScan&&changed)scanAllUnmask()
   }
  }finally{
   mapFetching=false
@@ -733,7 +737,7 @@ function queueNode(node    ){
   const t=node.textContent||''
   if(t.indexOf('[')<0||!PLACEHOLDER_RE.test(t))return
   const walker=document.createTreeWalker(node,NodeFilter.SHOW_TEXT)
-  let n    
+  let n
   while((n=walker.nextNode())){
    const d=n.data||''
    if(d.indexOf('[')>=0&&PLACEHOLDER_RE.test(d))pendingUnmaskNodes.add(n)
@@ -774,6 +778,7 @@ async function renderReply(node    ,text       ,done=false){
  }
  const response=await rpc('restore',{text:stable.slice(0,50000)})
  if(ticket!==responseSeq||!node.isConnected)return
+ if(typeof response?.expiresAt==='number'&&response.expiresAt>Date.now())ui?.setTimer?.(response.expiresAt)
  const value=response?.value
  if(value&&value!==stable){
   ui.show(value,session()+':'+document.querySelectorAll(site.replies).length)
@@ -797,7 +802,10 @@ function update(){
   }else{
    frozen=null
   }
-  observed='';responseSeq++;ui.show('','');scanLater()
+  responseSeq++;ui.show('','');scanLater()
+  rpc('config').then(cfg=>{
+   if(cfg&&!cfg.failed){prefs=cfg;ui?.setTimer?.(prefs.enabled&&cfg.expiresAt>Date.now()?cfg.expiresAt:0)}
+  }).catch(()=>{})
  }
  const target=findEditor()
  if(target!==editor){
@@ -835,7 +843,6 @@ function init(){
  document.addEventListener('compositionstart',(e    )=>{if(editor&&(editor===e.target||editor.contains(e.target)))composing=true},true)
  document.addEventListener('compositionend',(e    )=>{composing=false;onInput(e)},true)
  document.addEventListener('scroll',()=>paint(true),true)
- // Alt-click lets the user review earlier turns without inserting restored text into the site.
  document.addEventListener('click',e=>{
   if(!prefs.enabled||!e.altKey)return
   const node=e.target.closest?.(site.replies)
@@ -854,11 +861,25 @@ function init(){
    }
    if(pendingUnmaskNodes.size)scheduleUnmask()
   }
-  schedule()
+  if(path!==location.pathname||!editor||editor.isConnected===false)schedule()
  })
  observer.observe(document.documentElement,{childList:true,subtree:true,characterData:true})
  window.addEventListener('popstate',schedule)
  window.addEventListener('pageshow',schedule)
+ document.addEventListener('visibilitychange',()=>{
+  if(document.visibilityState==='visible'&&prefs.enabled&&prefs.showUnmasked!==false)refreshLabelMap([],true,true)
+ })
+ window.addEventListener('focus',()=>{
+  if(prefs.enabled&&prefs.showUnmasked!==false)refreshLabelMap([],true,true)
+ })
+ let lastPollAt=Date.now()
+ setInterval(()=>{
+  if(document.visibilityState!=='visible'||!prefs.enabled||prefs.showUnmasked===false)return
+  const gap=prefs.liveSync?60000:20000
+  if(Date.now()-lastPollAt<gap)return
+  lastPollAt=Date.now()
+  refreshLabelMap([],true,false)
+ },20000)
  routeTimer=setInterval(()=>{if(path!==location.pathname)schedule()},650)
  let pings=0
  pingTimer=setInterval(()=>{
@@ -867,6 +888,9 @@ function init(){
  },300)
  requestBridge()
  update();refresh()
+ const idlePrewarm=()=>{if(prefs.enabled&&prefs.showUnmasked!==false&&!mapLoaded)refreshLabelMap([],true,false)}
+ if(typeof requestIdleCallback==='function')requestIdleCallback(idlePrewarm,{timeout:1500})
+ else if(typeof setTimeout==='function')setTimeout(idlePrewarm,800)
 }
 if(document.documentElement)init()
 else document.addEventListener('DOMContentLoaded',init,{once:true})

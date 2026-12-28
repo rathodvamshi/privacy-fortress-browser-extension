@@ -19,13 +19,18 @@ function active(s:Scope,chat:string,rows:any[]){
  for(const i of s.ignored)if(!i.chat||i.chat===chat)skip.add(i.value)
  return rows.filter(r=>(r.action!=='keep'||r.manual)&&!skip.has(r.value))
 }
-function protect(s:Scope,chat:string,text:string,rows:any[]){
+function entryTag(type:string){return type.toLowerCase().replace(/_/g,'')}
+function entryIdentity(r:any){
+ const tag=entryTag(r.type)
+ return tag+'|'+(['PERSON','CITY','AREA','ORG','USERNAME'].includes(r.type)?norm(r.value):String(r.value).trim())
+}
+function protect(s:Scope,chat:string,text:string,rows:any[],labelCodes?:Record<string,string>){
  let output='',last=0
  const used=new Map(),links=s.chats[chat]??=[],first=!links.length
  for(const r of rows){
   if(r.start<last||text.slice(r.start,r.end)!==r.value)throw Error('Stale span')
-  const tag=r.type.toLowerCase().replace(/_/g,'')
-  const id=tag+'|'+(['PERSON','CITY','AREA','ORG','USERNAME'].includes(r.type)?norm(r.value):r.value.trim())
+  const tag=entryTag(r.type)
+  const id=entryIdentity(r)
   const role=r.relation||''
   let e=s.entries.find(x=>x.id===id&&x.role===role&&!text.includes(x.label)&&(!used.has(x.label)||used.get(x.label)===r.label))
   if(!e){
@@ -34,11 +39,23 @@ function protect(s:Scope,chat:string,text:string,rows:any[]){
   }
   if(!e){
    if(s.entries.length>=1500)throw Error('Clear model memory')
+   const preset=labelCodes?.[id+'|'+role]
    let label
-   do{
-    const n=s.next[tag]=(s.next[tag]||0)+1
-    label=s.strictLabels?'[[PII:'+tag+'_'+n+']]':'['+tag+n+']'
-   }while(text.includes(label))
+   if(preset){
+    const base=Number(preset)
+    const taken=new Set(s.entries.map(x=>x.label))
+    let step=0
+    do{
+     const n=((base-100000+step)%900000)+100000
+     label=s.strictLabels?'[[PII:'+tag+'_'+n+']]':'['+tag+n+']'
+     step++
+    }while((text.includes(label)||taken.has(label))&&step<900000)
+   }else{
+    do{
+     const n=s.next[tag]=(s.next[tag]||0)+1
+     label=s.strictLabels?'[[PII:'+tag+'_'+n+']]':'['+tag+n+']'
+    }while(text.includes(label))
+   }
    e={id,label,value:r.value,type:r.type,role}
    s.entries.push(e)
   }

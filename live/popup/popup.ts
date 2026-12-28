@@ -61,6 +61,7 @@ async function start(){
   if(site===generic){
    $('controls').hidden=true
    $('clear').hidden=true
+   const cm=$('clear-modal');if(cm)cm.hidden=true
    setState('','Standby','Open a supported AI chat to protect')
    return
   }
@@ -87,8 +88,8 @@ async function start(){
   if(idx<=1)return '••••••••'
   return email.slice(0,2)+'••••••'+email.slice(idx)
  }
- function renderAcctLabel(offline:boolean){
-  const prefix=offline?'Offline · ':''
+ function renderAcctLabel(offline:boolean,pending=0){
+  const prefix=offline?(pending>0?'Offline · '+pending+' queued · ':'Offline · '):''
   const display=rawEmail?(emailVisible?rawEmail:maskEmail(rawEmail)):'Vault active'
   $('acct-label').textContent=prefix+display
   const btn=$('acct-eye')
@@ -100,10 +101,10 @@ async function start(){
     :'<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>'
   }
  }
- let lastOffline=false
+ let lastOffline=false,lastPending=0
  $('acct-eye').onclick=()=>{
   emailVisible=!emailVisible
-  renderAcctLabel(lastOffline)
+  renderAcctLabel(lastOffline,lastPending)
  }
  async function syncView(){
   if(site===generic){
@@ -116,14 +117,73 @@ async function start(){
    showAuth(false)
    rawEmail=vs.accountLabel||''
    lastOffline=!!vs.offline
-   renderAcctLabel(lastOffline)
+   lastPending=vs.pendingWrites||0
+   renderAcctLabel(lastOffline,lastPending)
    await loadControls()
   }else{
    showAuth(true)
   }
  }
 
+ const KNOWN_EMAILS_KEY='pf_known_emails'
+ async function sha256HexPopup(text:string){
+  const buf=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(text))
+  return [...new Uint8Array(buf)].map(b=>b.toString(16).padStart(2,'0')).join('')
+ }
+ async function isKnownEmail(email:string){
+  try{
+   const r=await chrome.storage.local.get(KNOWN_EMAILS_KEY)
+   const list:string[]=r?.[KNOWN_EMAILS_KEY]||[]
+   if(list.includes(email))return true
+  }catch{}
+  try{
+   const userId='u_'+(await sha256HexPopup('pf-user:'+email)).slice(0,24)
+   const accountHash='a_'+(await sha256HexPopup('pf-acc:'+email)).slice(0,24)
+   const res=await fetch('http://localhost:8787/vault/ais',{
+    method:'POST',
+    headers:{'content-type':'application/json'},
+    body:JSON.stringify({userId,accountHash})
+   })
+   if(res.ok){
+    const body=await res.json()
+    if(Array.isArray(body?.used)&&body.used.length>0)return true
+   }
+  }catch{}
+  return false
+ }
+ async function saveKnownEmail(email:string){
+  try{
+   const r=await chrome.storage.local.get(KNOWN_EMAILS_KEY)
+   const list:string[]=r?.[KNOWN_EMAILS_KEY]||[]
+   if(!list.includes(email)){list.push(email);await chrome.storage.local.set({[KNOWN_EMAILS_KEY]:list})}
+  }catch{}
+ }
+ function setBtnSpin(btn:HTMLButtonElement,text:string){
+  btn.replaceChildren()
+  const sp=document.createElement('span');sp.className='auth-spin'
+  btn.append(sp,document.createTextNode(text))
+ }
+ function setBtnSuccess(btn:HTMLButtonElement,text:string){
+  btn.classList.remove('loading')
+  btn.classList.add('success')
+  btn.replaceChildren()
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','auth-check')
+  svg.setAttribute('fill','none');svg.setAttribute('stroke','currentColor')
+  svg.setAttribute('stroke-width','2.6');svg.setAttribute('stroke-linecap','round');svg.setAttribute('stroke-linejoin','round')
+  const p=document.createElementNS('http://www.w3.org/2000/svg','path');p.setAttribute('d','M5 12.5l4.2 4.2L19 7')
+  svg.append(p)
+  btn.append(svg,document.createTextNode(text))
+ }
+ function resetBtn(btn:HTMLButtonElement){
+  btn.classList.remove('loading','success')
+  btn.disabled=false
+  btn.innerHTML='<span>Sign In</span><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>'
+ }
+
+ let popupAuthBusy=false
  $('vault-unlock').onclick=async()=>{
+  if(popupAuthBusy)return
   const account=($('vault-account') as HTMLInputElement).value.trim().toLowerCase()
   const err=$('vault-err')
   if(!isValidEmail(account)){
@@ -134,28 +194,61 @@ async function start(){
    err.textContent='Open ChatGPT, Claude, Gemini, Perplexity or Copilot first.'
    return
   }
+  popupAuthBusy=true
   err.textContent=''
   const btn=$('vault-unlock') as HTMLButtonElement
+  const card=$('auth-view')
   btn.disabled=true
-  btn.textContent='Signing in…'
-  const res=await chrome.runtime.sendMessage({op:'vaultUnlock',url,chat,account})
-  btn.disabled=false
-  btn.textContent='Sign In'
+  btn.classList.add('loading')
+  setBtnSpin(btn,'Authenticating…')
+  const existing=await isKnownEmail(account)
+  setBtnSpin(btn,existing?'Signing you in…':'Creating your account…')
+  const [res]=await Promise.all([
+   chrome.runtime.sendMessage({op:'vaultUnlock',url,chat,account}),
+   new Promise(r=>setTimeout(r,650))
+  ])
   if(!res||res.failed){
+   resetBtn(btn)
+   popupAuthBusy=false
    err.textContent=res?.reason||'Could not sign in.'
    return
   }
+  await saveKnownEmail(account)
+  setBtnSuccess(btn,existing?'Welcome back':'Account created')
+  await new Promise(r=>setTimeout(r,520))
+  card?.classList.add('leaving')
+  await new Promise(r=>setTimeout(r,220))
+  card?.classList.remove('leaving')
+  resetBtn(btn)
+  popupAuthBusy=false
   await syncView()
  }
 
  $('vault-lock').onclick=async()=>{
-  if(site!==generic)await chrome.runtime.sendMessage({op:'vaultLock',url,chat})
+  try{await chrome.runtime.sendMessage({op:'vaultLock',url:site!==generic?url:'https://chatgpt.com/',chat:chat||'pending:lock'})}catch{}
+  try{await chrome.storage.local.remove('pf_active_login')}catch{}
   showAuth(true)
  }
+ chrome.storage?.onChanged?.addListener((changes,area)=>{
+  if(area==='local'&&changes.pf_active_login&&!popupAuthBusy){
+   if(!changes.pf_active_login.newValue?.accountLabel)showAuth(true)
+   else syncView()
+  }
+ })
 
  $('clear').onclick=()=>{
-  if(confirm('Clear saved labels for this chat?'))loadControls('clear')
+  const cm=$('clear-modal');if(cm)cm.hidden=false
  }
+ $('clear-no').onclick=()=>{
+  const cm=$('clear-modal');if(cm)cm.hidden=true
+ }
+ $('clear-yes').onclick=async()=>{
+  const cm=$('clear-modal');if(cm)cm.hidden=true
+  await loadControls('clear')
+ }
+ $('clear-modal')?.addEventListener('click',e=>{
+  if(e.target===$('clear-modal'))($('clear-modal') as HTMLElement).hidden=true
+ })
 
  await syncView()
 }

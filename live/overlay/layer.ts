@@ -86,8 +86,11 @@ function layer(){
   +'.tip{position:fixed;pointer-events:none;z-index:5;padding:3px 8px;border-radius:8px;font-size:11px;font-weight:500;line-height:1.2;white-space:nowrap;color:#f8fafc;background:rgba(20,24,30,0.92);box-shadow:0 4px 12px rgba(0,0,0,0.26);backdrop-filter:blur(8px);transform:translate(-50%,-100%);opacity:0;transition:opacity 120ms ease}'
   +'.tip.light{color:#182026;background:rgba(255,255,255,0.94);box-shadow:0 4px 12px rgba(0,0,0,0.14)}'
   +'.tip.show{opacity:1}'
-  +'.timer{position:fixed;right:16px;bottom:14px;pointer-events:none;z-index:4;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:rgba(255,255,255,0.92);background:rgba(10,10,10,0.72);border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(12px);box-shadow:0 2px 10px rgba(0,0,0,0.28)}'
+  +'.timer{position:fixed;right:16px;bottom:14px;pointer-events:none;z-index:4;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border-radius:999px;font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;font-variant-numeric:tabular-nums;color:rgba(255,255,255,0.92);background:rgba(10,10,10,0.72);border:1px solid rgba(255,255,255,0.14);backdrop-filter:blur(12px);box-shadow:0 2px 10px rgba(0,0,0,0.28);transition:color 180ms ease,border-color 180ms ease,background-color 180ms ease}'
+  +'.timer[hidden]{display:none}'
   +'.timer.light{color:#09090b;background:rgba(255,255,255,0.82);border-color:rgba(0,0,0,0.10);box-shadow:0 2px 10px rgba(0,0,0,0.08)}'
+  +'.timer.warn{color:#fde68a;border-color:rgba(245,158,11,0.45)}'
+  +'.timer.light.warn{color:#b45309;border-color:rgba(217,119,6,0.45)}'
   +'.timer i{width:5px;height:5px;border-radius:50%;background:currentColor;opacity:0.85}'
   +'.toast{left:50%;top:14px;transform:translateX(-50%);max-width:92vw;background:rgba(16,76,64,0.92);color:#fff;padding:6px 12px;border-radius:15px;box-shadow:0 4px 16px rgba(0,0,0,0.22);border:1px solid rgba(255,255,255,0.18);z-index:5;pointer-events:auto;backdrop-filter:blur(8px)}'
   +'.dark .toast{background:rgba(15,23,42,0.88);color:#f1f5f9;border-color:rgba(255,255,255,0.16)}'
@@ -119,21 +122,30 @@ function layer(){
  const clockDot=document.createElement('i'),clockText=document.createElement('span')
  clock.append(clockDot,clockText)
  let expiresAt=0,clockTimer:any=null
+ function stopClock(){
+  if(clockTimer!==null&&typeof clearInterval==='function')clearInterval(clockTimer)
+  clockTimer=null
+ }
  function renderClock(){
-  if(!expiresAt){clock.hidden=true;return}
-  const left=Math.max(0,expiresAt-Date.now())
-  if(left<=0){clock.hidden=true;return}
+  const left=expiresAt?Math.max(0,expiresAt-Date.now()):0
+  if(left<=0){
+   expiresAt=0
+   stopClock()
+   clockText.textContent=''
+   clock.hidden=true
+   return
+  }
   const s=Math.ceil(left/1000),m=Math.floor(s/60),r=s%60
-  clock.className=detectDark()?'timer':'timer light'
+  const warn=left<=120000
+  clock.className=(detectDark()?'timer':'timer light')+(warn?' warn':'')
   clockText.textContent=String(m).padStart(2,'0')+':'+String(r).padStart(2,'0')
   clock.hidden=false
  }
  function setTimer(ts:number){
-  expiresAt=ts||0
-  if(typeof clearInterval==='function')clearInterval(clockTimer)
-  clockTimer=null
+  expiresAt=typeof ts==='number'&&ts>Date.now()?ts:0
+  stopClock()
   renderClock()
-  if(expiresAt>Date.now()&&typeof setInterval==='function')clockTimer=setInterval(renderClock,1000)
+  if(expiresAt&&typeof setInterval==='function')clockTimer=setInterval(renderClock,1000)
  }
  function showTip(){
   const vw=typeof innerWidth==='number'?innerWidth:9999

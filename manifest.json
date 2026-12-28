@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Privacy Fortress",
   "version": "0.16.0",
-  "description": "Review sample prompts in a local side panel and insert reviewed text into a supported chat.",
+  "description": "Masks sensitive details before sending to AI chats and unmasks replies live in your browser with optional zero-knowledge encrypted sync.",
   "permissions": [
     "storage",
     "sidePanel",

@@ -4,7 +4,8 @@ import {join} from 'node:path'
 const dest=process.argv[2]||'extension'
 mkdirSync(dest,{recursive:true})
 if(dest!=='extension')cpSync('extension',dest,{recursive:true})
-const entry=name=>stripTypeScriptTypes(read('live/'+name+'.ts','utf8'))
+const slim=code=>code.split(/\r?\n/).map(l=>l.trimEnd()).filter(l=>{const t=l.trim();return t&&!t.startsWith('//')}).join('\n')
+const entry=name=>slim(stripTypeScriptTypes(read('live/'+name+'.ts','utf8')))
 const registry=entry('adapters/registry'),state=entry('storage/state'),sync=entry('storage/sync'),body=entry('interceptors/body')
 const script=(file,parts)=>write(join(dest,file),'(()=>{"use strict";\n'+parts.join('\n')+'\n})()\n')
 script('content.js',[registry,body,entry('overlay/layer'),entry('overlay/content')])

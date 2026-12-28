@@ -12,6 +12,7 @@ function decodeBody(body:any):{text:string,kind:'string'|'params'|'bytes'}|null{
 }
 function encodeBody(value:string,kind:'string'|'params'|'bytes'){
  if(kind==='bytes')return new TextEncoder().encode(value)
+ if(kind==='params'&&typeof URLSearchParams!=='undefined')return new URLSearchParams(value)
  return value
 }
 function parseBody(body:any,site:string){
