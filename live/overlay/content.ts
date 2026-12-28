@@ -59,9 +59,9 @@ function findEditor(){
  return focused||visible[0]
 }
 function debounceFor(len:number){
- if(len>12000)return 350
- if(len>2000)return 220
- return 120
+ if(len>12000)return 180
+ if(len>2000)return 90
+ return 40
 }
 function scanLater(force=false){
  if(!ui||composing)return
@@ -82,7 +82,7 @@ function scanLater(force=false){
   const value=textOf(editor)
   if(!value.trim()){ui.clear();last='';spans=[];ready=true;lastScanAt=Date.now();return}
   if(!force&&value===last&&spans.length){ready=true;lastScanAt=Date.now();paint();return}
-  const res=await rpc('preview',{text:value})
+  const res=await rpc('preview',{text:value,fast:true})
   if(v!==version||textOf(editor)!==value)return
   if(!res||res.failed||(!res.spans&&!res.paused)){
    lastError=res?.reason||'preview_failed'
@@ -95,6 +95,15 @@ function scanLater(force=false){
   }
   if(res.paused){ui.clear();return}
   lastError='';engineReady=true;last=value;spans=res.spans;ready=true;lastScanAt=Date.now();paint()
+  // Phase 2: upgrade silently with GLiNER for unseen names/cities (zero flicker)
+  if(res.needsDeep){
+   rpc('preview',{text:value,fast:false}).then(deep=>{
+    if(v!==version||textOf(editor)!==value||!deep?.spans||deep.failed||deep.paused)return
+    if(JSON.stringify(deep.spans)!==JSON.stringify(spans)){
+     spans=deep.spans;lastScanAt=Date.now();paint(true)
+    }
+   }).catch(()=>{})
+  }
  },debounceFor(cur.length))
 }
 function paint(instant=false){

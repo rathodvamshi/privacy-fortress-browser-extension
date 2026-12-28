@@ -36,6 +36,7 @@ function renderStatus(h:any,workerReady:boolean,enabled:boolean){
  else setState('ok','Protected','Private details are masked on send')
 }
 
+let modelPollTimer:any=null
 async function start(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
  const url=tab.url||''
@@ -80,6 +81,29 @@ async function start(){
   }
   try{health=await chrome.tabs.sendMessage(tab.id,{op:'health'})}catch{}
   renderStatus(health,true,s.enabled)
+  const badge=$('model-badge')
+  if(badge){
+   if(modelPollTimer){clearInterval(modelPollTimer);modelPollTimer=null}
+   const refreshBadge=async()=>{
+    try{
+     const ms=await chrome.runtime.sendMessage({op:'modelStatus',url,chat})
+     if(ms?.state==='ready'){badge.textContent='GLiNER · '+(ms.provider||'local').toUpperCase();return false}
+     if(ms?.state==='downloading'){
+      const pct=typeof ms.progress==='number'&&ms.progress>0?ms.progress+'%':'…'
+      badge.textContent='GLiNER · Downloading '+pct
+      return true
+     }
+     if(ms?.state==='error'){badge.textContent='Local engine (retry on reload)';return false}
+     badge.textContent='RAM key · Local engine'
+     return false
+    }catch{badge.textContent='RAM key · Local engine';return false}
+   }
+   if(await refreshBadge()){
+    modelPollTimer=setInterval(async()=>{
+     if(!(await refreshBadge())&&modelPollTimer){clearInterval(modelPollTimer);modelPollTimer=null}
+    },1200)
+   }
+  }
  }
 
  let rawEmail='',emailVisible=true

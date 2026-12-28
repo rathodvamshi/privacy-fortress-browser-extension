@@ -27,12 +27,6 @@ function forget(s      ,chat       ){
  const used=new Set(Object.values(s.chats).flat())
  s.entries=s.entries.filter(e=>used.has(e.label))
 }
-function active(s      ,chat       ,rows      ){
- if(!s.ignored.length)return rows.filter(r=>r.action!=='keep'||r.manual)
- const skip=new Set()
- for(const i of s.ignored)if(!i.chat||i.chat===chat)skip.add(i.value)
- return rows.filter(r=>(r.action!=='keep'||r.manual)&&!skip.has(r.value))
-}
 function entryTag(type       ){return type.toLowerCase().replace(/_/g,'')}
 function entryIdentity(r    ){
  const tag=entryTag(r.type)
@@ -121,6 +115,7 @@ function renderStatus(h    ,workerReady        ,enabled        ){
  else if(count>0)setState('ok','Protected',count+' detail'+(count===1?'':'s')+' detected in this draft')
  else setState('ok','Protected','Private details are masked on send')
 }
+let modelPollTimer    =null
 async function start(){
  const [tab]=await chrome.tabs.query({active:true,currentWindow:true})
  const url=tab.url||''
@@ -163,6 +158,29 @@ async function start(){
   }
   try{health=await chrome.tabs.sendMessage(tab.id,{op:'health'})}catch{}
   renderStatus(health,true,s.enabled)
+  const badge=$('model-badge')
+  if(badge){
+   if(modelPollTimer){clearInterval(modelPollTimer);modelPollTimer=null}
+   const refreshBadge=async()=>{
+    try{
+     const ms=await chrome.runtime.sendMessage({op:'modelStatus',url,chat})
+     if(ms?.state==='ready'){badge.textContent='GLiNER · '+(ms.provider||'local').toUpperCase();return false}
+     if(ms?.state==='downloading'){
+      const pct=typeof ms.progress==='number'&&ms.progress>0?ms.progress+'%':'…'
+      badge.textContent='GLiNER · Downloading '+pct
+      return true
+     }
+     if(ms?.state==='error'){badge.textContent='Local engine (retry on reload)';return false}
+     badge.textContent='RAM key · Local engine'
+     return false
+    }catch{badge.textContent='RAM key · Local engine';return false}
+   }
+   if(await refreshBadge()){
+    modelPollTimer=setInterval(async()=>{
+     if(!(await refreshBadge())&&modelPollTimer){clearInterval(modelPollTimer);modelPollTimer=null}
+    },1200)
+   }
+  }
  }
  let rawEmail='',emailVisible=true
  function maskEmail(email       ){

@@ -7,7 +7,8 @@
     "storage",
     "sidePanel",
     "activeTab",
-    "scripting"
+    "scripting",
+    "offscreen"
   ],
   "icons": {
     "16": "icons/icon16.png",
@@ -33,7 +34,7 @@
     "default_path": "index.html"
   },
   "content_security_policy": {
-    "extension_pages": "script-src 'self'; object-src 'none'; connect-src 'self' http://localhost:8787 http://127.0.0.1:8787; base-uri 'none'"
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'none'; connect-src 'self' http://localhost:8787 http://127.0.0.1:8787 https://huggingface.co https://*.hf.co https://cdn-lfs.huggingface.co https://cas-bridge.xethub.hf.co; base-uri 'none'"
   },
   "host_permissions": [
     "https://chatgpt.com/*",

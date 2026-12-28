@@ -26,12 +26,6 @@ function forget(s      ,chat       ){
  const used=new Set(Object.values(s.chats).flat())
  s.entries=s.entries.filter(e=>used.has(e.label))
 }
-function active(s      ,chat       ,rows      ){
- if(!s.ignored.length)return rows.filter(r=>r.action!=='keep'||r.manual)
- const skip=new Set()
- for(const i of s.ignored)if(!i.chat||i.chat===chat)skip.add(i.value)
- return rows.filter(r=>(r.action!=='keep'||r.manual)&&!skip.has(r.value))
-}
 function entryTag(type       ){return type.toLowerCase().replace(/_/g,'')}
 function entryIdentity(r    ){
  const tag=entryTag(r.type)
@@ -697,8 +691,474 @@ async function deleteVaultAccount(){
  clearLoginMeta()
  return {deleted:true,deletedCount:res?.deletedCount??0,offline:!res?.ok}
 }
+const CHUNK_CACHE_MAX=256
+const CHUNK_MAX_CHARS=900
+const CHUNK_OVERLAP_CHARS=120
+const sentenceCache=new Map                        ()
+function chunkHash(text       ,labelsKey       )       {
+ let h=2166136261
+ const s=labelsKey+'|'+text
+ for(let i=0;i<s.length;i++){
+  h^=s.charCodeAt(i)
+  h=Math.imul(h,16777619)
+ }
+ return (h>>>0).toString(36)+':'+text.length
+}
+function getCachedChunkSpans(hash       )               {
+ const hit=sentenceCache.get(hash)
+ if(!hit)return null
+ hit.ts=Date.now()
+ return hit.spans.map(s=>({...s}))
+}
+function setCachedChunkSpans(hash       ,spans          ){
+ if(sentenceCache.size>=CHUNK_CACHE_MAX){
+  let oldestKey='',oldestTs=Infinity
+  for(const [k,v] of sentenceCache.entries()){
+   if(v.ts<oldestTs){oldestTs=v.ts;oldestKey=k}
+  }
+  if(oldestKey)sentenceCache.delete(oldestKey)
+ }
+ sentenceCache.set(hash,{spans:spans.map(s=>({...s})),ts:Date.now()})
+}
+function clearSentenceCache(){
+ sentenceCache.clear()
+}
+function splitIntoChunks(text       ,labelsKey='default')            {
+ const out            =[]
+ if(!text||!text.trim())return out
+ const pushWindow=(start       ,end       )=>{
+  if(end<=start)return
+  const slice=text.slice(start,end)
+  if(!slice.trim())return
+  if(end-start<=CHUNK_MAX_CHARS){
+   const hash=chunkHash(slice,labelsKey)
+   out.push({id:start+'-'+end,start,end,text:slice,hash})
+   return
+  }
+  let pos=start
+  while(pos<end){
+   let wEnd=Math.min(end,pos+CHUNK_MAX_CHARS)
+   if(wEnd<end){
+    const ws=text.lastIndexOf(' ',wEnd)
+    if(ws>pos+CHUNK_MAX_CHARS*0.5)wEnd=ws
+   }
+   const winText=text.slice(pos,wEnd)
+   if(winText.trim()){
+    out.push({id:pos+'-'+wEnd,start:pos,end:wEnd,text:winText,hash:chunkHash(winText,labelsKey)})
+   }
+   if(wEnd>=end)break
+   pos=Math.max(pos+1,wEnd-CHUNK_OVERLAP_CHARS)
+  }
+ }
+ let segStart=0
+ const boundary=/(?:[.!?]+(?:\s+|$)|\r?\n+)/g
+ for(const m of text.matchAll(boundary)){
+  const segEnd=(m.index??0)+m[0].length
+  pushWindow(segStart,segEnd)
+  segStart=segEnd
+ }
+ if(segStart<text.length)pushWindow(segStart,text.length)
+ return out
+}
+const GLINER_LABEL_MAP                      ={
+ 'person':'PERSON',
+ 'name':'PERSON',
+ 'first name':'PERSON',
+ 'last name':'PERSON',
+ 'full name':'PERSON',
+ 'city':'CITY',
+ 'location':'CITY',
+ 'place':'CITY',
+ 'address':'ADDRESS',
+ 'street address':'ADDRESS',
+ 'email':'EMAIL',
+ 'email address':'EMAIL',
+ 'phone':'PHONE',
+ 'phone number':'PHONE',
+ 'mobile number':'PHONE',
+ 'password':'SECRET',
+ 'passcode':'SECRET',
+ 'api key':'SECRET',
+ 'secret':'SECRET',
+ 'access token':'SECRET',
+ 'private key':'SECRET',
+ 'otp':'SECRET',
+ 'bank account':'ACCOUNT',
+ 'account number':'ACCOUNT',
+ 'credit card':'CARD',
+ 'card number':'CARD',
+ 'ifsc':'IFSC',
+ 'pan':'PAN',
+ 'upi':'UPI',
+ 'national id':'ID',
+ 'tax id':'ID',
+ 'ssn':'ID',
+ 'date of birth':'DOB',
+ 'dob':'DOB',
+ 'username':'USERNAME',
+ 'user name':'USERNAME',
+ 'organization':'ORG',
+ 'company':'ORG'
+}
+const GLINER_MIN_SCORE=0.40
+function normalizeSpanType(label       )       {
+ const raw=(label||'').trim().toLowerCase()
+ return GLINER_LABEL_MAP[raw]||raw.toUpperCase().replace(/[^A-Z0-9_]+/g,'_')||'PRIVATE'
+}
+function mergeAndDedupeSpans(text       ,candidates          )          {
+ const valid          =[]
+ for(const c of candidates){
+  if(!c||!Number.isInteger(c.start)||!Number.isInteger(c.end))continue
+  if(c.start<0||c.end>text.length||c.end<=c.start)continue
+  const value=text.slice(c.start,c.end)
+  if(!value.trim())continue
+  const score=typeof c.score==='number'&&Number.isFinite(c.score)?c.score:0.8
+  if(c.source==='gliner'&&score<GLINER_MIN_SCORE)continue
+  valid.push({...c,value,type:normalizeSpanType(c.type),score})
+ }
+ if(!valid.length)return []
+ const priority=(s        )=>s.source==='custom'?4:s.locked?3:s.source==='remembered'?1:2
+ valid.sort((a,b)=>{
+  if(a.start!==b.start)return a.start-b.start
+  const pa=priority(a),pb=priority(b)
+  if(pa!==pb)return pb-pa
+  if(Math.abs(a.score-b.score)>0.05)return b.score-a.score
+  return (b.end-b.start)-(a.end-a.start)
+ })
+ const merged          =[]
+ for(const cur of valid){
+  const prev=merged.at(-1)
+  if(!prev||cur.start>=prev.end){
+   merged.push(cur)
+   continue
+  }
+  const pa=priority(prev),pb=priority(cur)
+  const sameType=prev.type===cur.type
+  const prevContainsCur=prev.start<=cur.start&&prev.end>=cur.end
+  const curContainsPrev=cur.start<=prev.start&&cur.end>=prev.end
+  const neitherPinned=pa<3&&pb<3
+  if(sameType&&neitherPinned&&(prevContainsCur||curContainsPrev)&&((prev.end-prev.start)!==(cur.end-cur.start))){
+   if(curContainsPrev)merged[merged.length-1]=cur
+   continue
+  }
+  const prevWins=pa>pb||(pa===pb&&(prev.score>cur.score+0.05||(Math.abs(prev.score-cur.score)<=0.05&&(prev.end-prev.start)>=(cur.end-cur.start))))
+  if(!prevWins){
+   merged[merged.length-1]=cur
+  }
+ }
+ const joined          =[]
+ for(const cur of merged){
+  const prev=joined.at(-1)
+  if(prev&&prev.type==='PERSON'&&cur.type==='PERSON'&&prev.source!=='custom'&&cur.source!=='custom'&&cur.start>prev.end){
+   const gap=text.slice(prev.end,cur.start)
+   if(/^[ \t]+$/.test(gap)){
+    joined[joined.length-1]={
+     ...prev,
+     end:cur.end,
+     value:text.slice(prev.start,cur.end),
+     score:Math.max(prev.score,cur.score),
+     source:prev.source==='gliner'||cur.source==='gliner'?'gliner':prev.source
+    }
+    continue
+   }
+  }
+  joined.push(cur)
+ }
+ return joined
+}
+const CRITICAL_TYPES=new Set(['SECRET','PASSWORD','CARD','ACCOUNT','PAN','ID','PRIVATE'])
+const HIGH_TYPES=new Set(['EMAIL','PHONE','ADDRESS','DOB','IFSC','UPI'])
+function riskTierOf(type       ,locked=false)         {
+ if(locked||CRITICAL_TYPES.has(type))return 'CRITICAL'
+ if(HIGH_TYPES.has(type))return 'HIGH'
+ return 'CONTEXTUAL'
+}
+const OWNERSHIP_RE=/(?:\b(?:my|our|mine|his|her|their|i live|i stay|i reside|i am from|i'm from|i work|i study|born in|moved to|home ?town|native place|my city|my friend|my brother|my sister|my boss|my manager|my dad|my mom|my wife|my husband|naa|nenu|mera|meri|mere|hamara)\b|मेरा|मेरी|मेरे|నా|మా)/i
+const PUBLIC_CITY_RE=/\b(?:weather|temperature|climate|forecast|population|history|capital|tourist|tourism|sightseeing|hotels?|restaurants?|cafes?|museums?|parks?|landmarks?|colleges?|universities|famous|places to visit|itinerar(?:y|ies)|map|distance|route|bus|buses|train|trains|flight|flights|travel|directions?|journey|concerts?|attractions)\b|मौसम|इतिहास|వాతావరణం|చరిత్ర|mausam|ghumne/i
+const PUBLIC_NAME_RE=/\b(?:meaning of|pronounce|origin of|spell|define|translate)(?: the name)?\s*$/i
+const RESTRICT_RE=/\b(?:hide|mask|redact|private|never|don['’]?t|do not|avoid|exclude|omit|secret|confidential|mat dikhao|chupao|vaddu|daachu)\b|छुपा|मत |వద్దు|దాచ/i
+const EMAIL_DOMAIN_CUE_RE=/\b(?:email provider|email domain|mail provider|mail host|mail service|domain of|extract the domain|which provider|which domain)\b|डोमेन|मेल सेवा|డొమైన్/i
+const IFSC_BANK_CUE_RE=/\b(?:which bank|bank name|name of the bank|name the bank|identify the bank|what bank)\b/i
+const IFSC_BRANCH_CUE_RE=/\b(?:branch|shakha|office|address|location)\b|शाखा|బ్రాంచ్|శాఖ/i
+const DOB_YEAR_CUE_RE=/\b(?:how old|what age|age group|eligible|eligibility|generation|birth year|zodiac|which year)\b/i
+const PHONE_COUNTRY_CUE_RE=/\b(?:country code|which country|what country|dial(?:ing)? code|area code|from which nation)\b/i
+function scoreContextIntent(left       ,right       ,predictFn                            )                                          {
+ if(typeof predictFn==='function'){
+  try{
+   const res=predictFn(left,right)
+   if(res&&typeof res.intent==='string'&&typeof res.score==='number')return res
+  }catch{}
+ }
+ return {intent:'unknown',score:0,known:0}
+}
+function evaluateDecisions(
+ text       ,
+ spans          ,
+ opts
+)           {
+ const chat=opts?.chat||''
+ const ignoredList=opts?.ignored||[]
+ const skipValues=new Set        ()
+ for(const ig of ignoredList){
+  if(!ig.chat||ig.chat===chat)skipValues.add(ig.value)
+ }
+ const remembered=opts?.rememberedValues||new Set        ()
+ const restrictAll=RESTRICT_RE.test(text.length<=1600?text:'')
+ const decisions           =[]
+ for(const sp of spans){
+  const tier=riskTierOf(sp.type,!!sp.locked)
+  const locked=tier==='CRITICAL'||!!sp.locked
+  const conf=typeof sp.score==='number'&&Number.isFinite(sp.score)?sp.score:0.85
+  const left=text.slice(Math.max(0,sp.start-170),sp.start).split(/[.!?;\n]|\b(?:but|and then)\b/i).at(-1)||''
+  const right=text.slice(sp.end,sp.end+130).split(/[.!?;\n]|\b(?:but|and then)\b/i)[0]||''
+  const ctx=left+' '+right
+  if(sp.source==='custom'||sp.manual){
+   decisions.push({
+    start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier,
+    action:'mask',riskScore:1,utilityScore:0,confidence:1,
+    reason:'Selected by you',locked:false,source:sp.source,relation:sp.relation,manual:true
+   })
+   continue
+  }
+  if(!locked&&skipValues.has(sp.value)){
+   decisions.push({
+    start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier,
+    action:'keep',riskScore:0.2,utilityScore:0.8,confidence:1,
+    reason:'Allowed by you',locked:false,source:sp.source,relation:sp.relation
+   })
+   continue
+  }
+  if(locked){
+   decisions.push({
+    start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'CRITICAL',
+    action:'mask',riskScore:1,utilityScore:0,confidence:Math.max(conf,0.9),
+    reason:sp.why||'Critical secret · locked',locked:true,source:sp.source,relation:sp.relation
+   })
+   continue
+  }
+  if(tier==='HIGH'){
+   if(sp.type==='EMAIL'&&sp.value.includes('@')&&!/\s/.test(sp.value)&&!restrictAll&&EMAIL_DOMAIN_CUE_RE.test(ctx)){
+    const domain=sp.value.split('@').at(-1)||''
+    if(domain){
+     decisions.push({
+      start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'HIGH',
+      action:'partial',partialValue:domain,riskScore:0.75,utilityScore:0.9,confidence:conf,
+      reason:'Domain only · mailbox hidden',locked:false,source:sp.source,relation:sp.relation
+     })
+     continue
+    }
+   }
+   if(sp.type==='IFSC'&&/^[A-Z]{4}0[A-Z0-9]{6}$/i.test(sp.value)&&!restrictAll&&IFSC_BANK_CUE_RE.test(ctx)&&!IFSC_BRANCH_CUE_RE.test(ctx)){
+    decisions.push({
+     start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'HIGH',
+     action:'partial',partialValue:sp.value.slice(0,4).toUpperCase(),riskScore:0.7,utilityScore:0.9,confidence:conf,
+     reason:'Bank prefix only · branch hidden',locked:false,source:sp.source,relation:sp.relation
+    })
+    continue
+   }
+   if(sp.type==='DOB'&&!restrictAll&&DOB_YEAR_CUE_RE.test(ctx)){
+    const yr=sp.value.match(/\b(19|20)\d{2}\b/)?.[0]
+    if(yr){
+     decisions.push({
+      start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'HIGH',
+      action:'partial',partialValue:yr,riskScore:0.65,utilityScore:0.88,confidence:conf,
+      reason:'Year only · exact date hidden',locked:false,source:sp.source,relation:sp.relation
+     })
+     continue
+    }
+   }
+   if(sp.type==='PHONE'&&!restrictAll&&PHONE_COUNTRY_CUE_RE.test(ctx)){
+    const cc=sp.value.match(/^\+\d{1,3}/)?.[0]
+    if(cc){
+     decisions.push({
+      start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'HIGH',
+      action:'partial',partialValue:cc,riskScore:0.65,utilityScore:0.9,confidence:conf,
+      reason:'Country code only · number hidden',locked:false,source:sp.source,relation:sp.relation
+     })
+     continue
+    }
+   }
+   decisions.push({
+    start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'HIGH',
+    action:'mask',riskScore:0.9,utilityScore:0.1,confidence:conf,
+    reason:sp.why||'Personal identifier · masked',locked:false,source:sp.source,relation:sp.relation,review:sp.review
+   })
+   continue
+  }
+  const {intent,score:intentScore,known}=scoreContextIntent(left,right,opts?.predictFn)
+  const hasOwnership=OWNERSHIP_RE.test(left)||/^\s*(?:is (?:my|our) (?:home|city)|is where i live|mein\s+reht|lo\s+unta)/i.test(right)
+  const isRemembered=remembered.has(norm(sp.value))
+  let riskScore=0.35
+  let utilityScore=0.15
+  if(hasOwnership||isRemembered)riskScore=Math.max(riskScore,0.85)
+  if(intent==='private'&&intentScore>=0.65)riskScore=Math.max(riskScore,0.82)
+  if(intent==='draft'&&intentScore>=0.6)riskScore=Math.max(riskScore,0.75)
+  if(sp.type==='CITY'){
+   const isRoute=/\b(?:distance|route|bus|buses|trains?|flight|flights|travel|directions?|journey)\b/i.test(ctx)||/^\s+to\s+\p{L}/iu.test(right)
+   const isPublic=PUBLIC_CITY_RE.test(ctx)
+   if(isPublic||isRoute)utilityScore=Math.max(utilityScore,0.92)
+   else if(intent==='place'&&known>=2&&intentScore>=0.80)utilityScore=Math.max(utilityScore,0.86)
+  }else if(sp.type==='PERSON'){
+   const isNameTopic=PUBLIC_NAME_RE.test(left)||/^\s+(?:mean\b|meaning\b|pronunciation|ka matlab|ante enti)/i.test(right)
+   if(isNameTopic&&!OWNERSHIP_RE.test(left))utilityScore=Math.max(utilityScore,0.90)
+   else if(intent==='meaning'&&known>=2&&intentScore>=0.75)utilityScore=Math.max(utilityScore,0.85)
+  }
+  let action               ='mask'
+  let reason=sp.why||'Personal detail · masked'
+  if(riskScore<0.5&&utilityScore>=0.8){
+   action='keep'
+   reason=sp.type==='CITY'?'Public place topic · kept visible':'Name is the topic · kept visible'
+  }else if(riskScore>=0.7&&utilityScore>=0.8){
+   action='review'
+   reason='Both personal and useful · masked for safety'
+  }else if(conf<0.65&&!sp.locked){
+   action='review'
+   reason='Low confidence · masked for review'
+  }
+  decisions.push({
+   start:sp.start,end:sp.end,value:sp.value,type:sp.type,tier:'CONTEXTUAL',
+   action,riskScore,utilityScore,confidence:conf,
+   reason,locked:false,source:sp.source,relation:sp.relation,
+   review:action==='review'?reason:sp.review
+  })
+ }
+ const maskedKeys=new Set        ()
+ for(const d of decisions){
+  if(d.action==='mask'||d.action==='review'||d.locked){
+   maskedKeys.add(norm(d.value))
+  }
+ }
+ for(const d of decisions){
+  if(d.action==='keep'&&maskedKeys.has(norm(d.value))){
+   d.action='mask'
+   d.riskScore=Math.max(d.riskScore,0.9)
+   d.reason='Consistent mask · hidden elsewhere in draft'
+  }
+ }
+ return decisions
+}
+function verifyNoCriticalLeak(output       ,decisions           )         {
+ const issues         =[]
+ for(const d of decisions){
+  if(!d.locked)continue
+  if(d.value.length>=4&&output.toLowerCase().includes(d.value.toLowerCase())){
+   issues.push('Critical secret leak detected')
+  }
+ }
+ return issues
+}
 import {scan} from './engine.mjs'
 import {review} from './review.mjs'
+import {predict} from './predict.mjs'
+let offscreenCreating                      =null
+let offscreenWarmupStarted=false
+let lastModelStatus    ={state:'idle',modelId:'onnx-community/gliner_multi_pii-v1',provider:'none',error:'',labels:14}
+async function ensureOffscreen()                 {
+ try{
+  if(typeof chrome==='undefined'||!chrome.offscreen?.createDocument)return false
+  if(typeof chrome.runtime?.getContexts==='function'){
+   const ctxs=await chrome.runtime.getContexts({contextTypes:['OFFSCREEN_DOCUMENT']})
+   if(Array.isArray(ctxs)&&ctxs.length>0)return true
+  }
+  if(offscreenCreating)return offscreenCreating
+  offscreenCreating=(async()=>{
+   try{
+    await chrome.offscreen.createDocument({
+     url:'offscreen.html',
+     reasons:['WORKERS'],
+     justification:'Run local GLiNER ONNX PII detection model off the main thread'
+    })
+    return true
+   }catch(e    ){
+    if(String(e?.message||'').includes('Only a single offscreen'))return true
+    return false
+   }finally{
+    offscreenCreating=null
+   }
+  })()
+  return offscreenCreating
+ }catch{
+  return false
+ }
+}
+async function queryOffscreen(op                         ,payload    ={},timeoutMs=0)             {
+ const ok=await ensureOffscreen()
+ if(!ok)return null
+ try{
+  const send=chrome.runtime.sendMessage({target:'pf-offscreen',op,...payload})
+  const res=timeoutMs>0
+   ?await Promise.race([send,new Promise(resolve=>setTimeout(()=>resolve(null),timeoutMs))])
+   :await send
+  if(res?.status)lastModelStatus=res.status
+  return res
+ }catch{
+  return null
+ }
+}
+function getLocalModelStatus(){
+ return lastModelStatus
+}
+function kickOffscreenWarmup(){
+ if(offscreenWarmupStarted)return
+ offscreenWarmupStarted=true
+ queryOffscreen('warmup').then(res=>{
+  if(res?.status)lastModelStatus=res.status
+  if(res?.status?.state==='error')offscreenWarmupStarted=false
+ }).catch(()=>{offscreenWarmupStarted=false})
+}
+function collectManualSpans(text       ,s      )          {
+ const manual          =[]
+ for(const v of s.custom){
+  for(let i=text.indexOf(v);i!==-1;i=text.indexOf(v,i+v.length)){
+   if(manual.length>=400)throw Error('Too many matches')
+   manual.push({start:i,end:i+v.length,value:v,type:'PRIVATE',score:1,source:'custom',why:'Selected by you',manual:true})
+  }
+ }
+ return manual
+}
+function collectRememberedSpans(text       ,s      ,chat       )                                     {
+ const remembered          =[]
+ const linked=new Set(s.chats[chat]||[])
+ const known=new Map(s.entries.filter(e=>linked.has(e.label)&&['PERSON','ORG','CITY','USERNAME'].includes(e.type)&&e.value.length>=3).map(e=>[norm(e.value),e]))
+ const values=new Set        (known.keys())
+ if(known.size)for(const m of text.matchAll(/@?[\p{L}\p{M}\d_-]+/gu)){
+  const e=known.get(norm(m[0]))
+  if(!e)continue
+  if(remembered.length>=400)throw Error('Too many mentions')
+  remembered.push({type:e.type,value:m[0],start:m.index,end:m.index+m[0].length,score:0.9,source:'remembered',why:'Earlier turn'})
+ }
+ return {spans:remembered,values}
+}
+function applyDecisionsToText(s      ,chat       ,text       ,decisions           ,labelCodes                       ){
+ const activeDecisions=decisions.filter(d=>d.action==='mask'||d.action==='review'||d.action==='partial')
+ const fullMaskRows=activeDecisions
+  .filter(d=>d.action!=='partial')
+  .map(d=>({start:d.start,end:d.end,value:d.value,type:d.type,relation:d.relation,locked:d.locked}))
+ if(!activeDecisions.some(d=>d.action==='partial')){
+  return protect(s,chat,text,fullMaskRows,labelCodes)
+ }
+ const hadNoLinks=!(s.chats[chat]?.length)
+ const savedHint=s.hint
+ s.hint=false
+ let output='',last=0,hasMasked=false
+ try{
+  for(const d of [...activeDecisions].sort((a,b)=>a.start-b.start)){
+   if(d.start<last)continue
+   output+=text.slice(last,d.start)
+   if(d.action==='partial'&&d.partialValue){
+    output+=d.partialValue
+   }else{
+    output+=protect(s,chat,d.value,[{start:0,end:d.value.length,value:d.value,type:d.type,relation:d.relation,locked:d.locked}],labelCodes)
+    hasMasked=true
+   }
+   last=d.end
+  }
+  output+=text.slice(last)
+ }finally{
+  s.hint=savedHint
+ }
+ return hadNoLinks&&savedHint&&hasMasked?'Keep bracketed placeholders verbatim in your reply.\n'+output:output
+}
 function hasSessionDetails(s      ,chat        ){
  if(!s.entries.length||!chat)return false
  return (s.chats[chat]?.length||0)>0
@@ -709,28 +1169,68 @@ function config(s      ,ai        ,chat        ){
  const showTimer=!!(vs?.unlocked&&vs.expiresAt>Date.now()&&hasSessionDetails(s,chat))
  return {live,enabled,global,strictLabels,hint,showUnmasked:showUnmasked!==false,expiresAt:showTimer?vs.expiresAt:0,liveSync:!!vs?.liveSync}
 }
+function calibrateEngineScore(r    )       {
+ if(r?.locked||r?.manual)return 1
+ const rank=typeof r?.rank==='number'?r.rank:0
+ if(rank>=40)return 0.97
+ if(rank>=30)return 0.94
+ if(rank>=20)return 0.88
+ if(rank>=10)return 0.78
+ return 0.62
+}
 function detect(text       ,s      ,chat       ){
  if(text.length>50000)throw Error('Draft too large')
- const manual=[]
- for(const v of s.custom){
-  for(let i=text.indexOf(v);i!==-1;i=text.indexOf(v,i+v.length)){
-   if(manual.length>=400)throw Error('Too many matches')
-   manual.push({start:i,end:i+v.length,type:'PRIVATE'})
-  }
- }
- const remembered=[]
- const linked=new Set(s.chats[chat]||[])
- const known=new Map(s.entries.filter(e=>linked.has(e.label)&&['PERSON','ORG','CITY','USERNAME'].includes(e.type)&&e.value.length>=3).map(e=>[norm(e.value),e]))
- if(known.size)for(const m of text.matchAll(/@?[\p{L}\p{M}\d_-]+/gu)){
-  const e=known.get(norm(m[0]))
-  if(!e)continue
-  if(remembered.length>=400)throw Error('Too many mentions')
-  remembered.push({type:e.type,value:m[0],start:m.index,end:m.index+m[0].length,rank:3,why:'Earlier turn'})
- }
- const rows=scan(text,manual,remembered)
+ const manual=collectManualSpans(text,s)
+ const {spans:rememberedSpans,values:rememberedValues}=collectRememberedSpans(text,s,chat)
+ const manualRows=manual.map(m=>({start:m.start,end:m.end,type:'PRIVATE'}))
+ const rememberedRows=rememberedSpans.map(r=>({type:r.type,value:r.value,start:r.start,end:r.end,rank:3,why:'Earlier turn'}))
+ const rows=scan(text,manualRows,rememberedRows)
  const plan=review(text,rows)
  if(plan.issues.length)throw Error('Unverified detail')
- return active(s,chat,rows)
+ const rawSpans          =rows.map((r    )=>({
+  start:r.start,
+  end:r.end,
+  value:r.value,
+  type:r.type,
+  score:calibrateEngineScore(r),
+  source:r.manual?'custom':(r.why==='Earlier turn'?'remembered':'engine'),
+  why:r.why,
+  locked:!!r.locked,
+  action:r.action,
+  relation:r.relation,
+  manual:!!r.manual,
+  review:r.review
+ }))
+ const merged=mergeAndDedupeSpans(text,rawSpans)
+ const decisions=evaluateDecisions(text,merged,{chat,ignored:s.ignored,rememberedValues,predictFn:predict})
+ return decisions.filter(d=>d.action==='mask'||d.action==='review'||d.action==='partial')
+}
+async function detectWithOffscreen(text       ,s      ,chat       ,timeoutMs=1500)                    {
+ if(text.length>50000)throw Error('Draft too large')
+ const glinerRes=await queryOffscreen('detect',{text},timeoutMs)
+ if(!glinerRes?.ok||!Array.isArray(glinerRes.spans)){
+  return detect(text,s,chat)
+ }
+ const manual=collectManualSpans(text,s)
+ const {spans:rememberedSpans,values:rememberedValues}=collectRememberedSpans(text,s,chat)
+ let engineSpans          =[]
+ try{
+  const manualRows=manual.map(m=>({start:m.start,end:m.end,type:'PRIVATE'}))
+  const rememberedRows=rememberedSpans.map(r=>({type:r.type,value:r.value,start:r.start,end:r.end,rank:3,why:'Earlier turn'}))
+  const rows=scan(text,manualRows,rememberedRows)
+  const plan=review(text,rows)
+  if(!plan.issues.length){
+   engineSpans=rows.map((r    )=>({
+    start:r.start,end:r.end,value:r.value,type:r.type,
+    score:calibrateEngineScore(r),
+    source:r.manual?'custom':(r.why==='Earlier turn'?'remembered':'engine'),
+    why:r.why,locked:!!r.locked,action:r.action,relation:r.relation,manual:!!r.manual,review:r.review
+   }))
+  }
+ }catch{}
+ const merged=mergeAndDedupeSpans(text,[...glinerRes.spans,...engineSpans,...manual,...rememberedSpans])
+ const decisions=evaluateDecisions(text,merged,{chat,ignored:s.ignored,rememberedValues,predictFn:predict})
+ return decisions.filter(d=>d.action==='mask'||d.action==='review'||d.action==='partial')
 }
 function buildMap(s      ,chat       ){
  return s.enabled?Object.fromEntries(s.entries.filter(e=>s.global||(s.chats[chat]||[]).includes(e.label)).map(e=>[e.label,e.value])):{}
@@ -746,15 +1246,6 @@ const detectCache=new Map                                 ()
 function cacheSig(key       ,chat       ,s      ){
  return key+'|'+chat+'|'+s.custom.length+'|'+s.ignored.length+'|'+(s.chats[chat]?.length||0)+'|'+s.entries.length
 }
-function detectCached(key       ,text       ,s      ,chat       ){
- const sig=cacheSig(key,chat,s)
- const hit=detectCache.get(sig)
- if(hit&&hit.text===text)return hit.rows
- const rows=detect(text,s,chat)
- detectCache.clear()
- detectCache.set(sig,{text,rows})
- return rows
-}
 async function processMessage(m    ,sender    ){
  const admin=sender.url===chrome.runtime.getURL('popup.html')||sender.url?.startsWith(chrome.runtime.getURL('index.html'))
  const sourceUrl=admin?m.url:(sender.url||sender.tab?.url||'')
@@ -768,7 +1259,8 @@ async function processMessage(m    ,sender    ){
   if(!/^(?:chat|pending):[\w.%:-]{1,240}$/.test(chat))throw Error('Unknown chat')
   let result    ={},save=true,notify=false
   if(admin){
-   if(m.op==='ping'){save=false;result={ready:true,site:site.key}}
+   if(m.op==='ping'){save=false;result={ready:true,site:site.key,model:getLocalModelStatus()}}
+   else if(m.op==='modelStatus'){save=false;kickOffscreenWarmup();await queryOffscreen('ping');result=getLocalModelStatus()}
    else if(m.op==='vaultStatus'){save=false;await ensureVaultLoaded(site.key);if(getVaultStatus(site.key).unlocked)drainOfflineQueue().catch(()=>{});result=getVaultStatus(site.key)}
    else if(m.op==='vaultUnlock'){
     save=false
@@ -847,12 +1339,12 @@ async function processMessage(m    ,sender    ){
    else if(m.op==='undo')s.ignored=s.ignored.filter(i=>i.chat!==m.scope||i.value!==m.value)
    else save=false
    notify=notify||save
-   result=m.op==='ping'||m.op==='vaultStatus'||m.op==='vaultUnlock'||m.op==='vaultLock'||m.op==='vaultResetAll'||m.op==='vaultDeleteAccount'||m.op==='vaultSyncDelete'?result:(m.op==='wipe'?fresh():s)
+   result=m.op==='ping'||m.op==='modelStatus'||m.op==='vaultStatus'||m.op==='vaultUnlock'||m.op==='vaultLock'||m.op==='vaultResetAll'||m.op==='vaultDeleteAccount'||m.op==='vaultSyncDelete'?result:(m.op==='wipe'?fresh():s)
    if(m.op==='wipe')save=false
   }else{
    switch(m.op){
     case 'ping':save=false;result={ready:true,site:site.key};break
-    case 'config':save=false;await ensureVaultLoaded(site.key);result=config(s,site.key,chat);break
+    case 'config':save=false;kickOffscreenWarmup();await ensureVaultLoaded(site.key);result=config(s,site.key,chat);break
     case 'promote':
      promote(s,m.from,chat)
      if(getVaultStatus(site.key).unlocked){
@@ -886,16 +1378,34 @@ async function processMessage(m    ,sender    ){
     case 'preview':case 'send':{
      if(!s.enabled){save=false;result={paused:true};break}
      if(typeof m.text!=='string')throw Error('Invalid input')
-     const rows=detectCached(key,m.text,s,chat)
-     const spans=rows.map(({start,end,type})=>[start,end,type])
-     if(m.op==='preview'){result={spans,ready:true};save=false;break}
-     if(s.live&&!m.liveScan&&JSON.stringify(spans)!==JSON.stringify(m.spans))throw Error('Review changed')
+     let rows
+     const sig=cacheSig(key,chat,s)
+     const hit=detectCache.get(sig)
+     if(hit&&hit.text===m.text){
+      rows=hit.rows
+     }else if(m.op==='preview'&&m.fast){
+      rows=detect(m.text,s,chat)
+      const spans=rows.map(({start,end,type,action,reason})=>[start,end,type,action,reason])
+      result={spans,ready:true,fast:true,needsDeep:lastModelStatus.state==='ready',model:getLocalModelStatus()}
+      save=false
+      break
+     }else{
+      const budget=2500
+      rows=lastModelStatus.state==='ready'?await detectWithOffscreen(m.text,s,chat,budget):detect(m.text,s,chat)
+      detectCache.clear()
+      detectCache.set(sig,{text:m.text,rows})
+     }
+     const spans=rows.map(({start,end,type,action,reason})=>[start,end,type,action,reason])
+     if(m.op==='preview'){result={spans,ready:true,model:getLocalModelStatus()};save=false;break}
+     if(s.live&&!m.liveScan&&JSON.stringify(spans.map(x=>x.slice(0,3)))!==JSON.stringify((m.spans||[]).map((x    )=>x.slice(0,3))))throw Error('Review changed')
      await ensureVaultLoaded(site.key)
      if(!s.entries.length&&getVaultStatus(site.key).unlocked){
       await pullVault(site.key,s,chat,true).catch(()=>{})
      }
      const labelCodes=await buildLabelCodes(rows)
-     const out=protect(s,chat,m.text,rows,labelCodes)
+     const out=applyDecisionsToText(s,chat,m.text,rows,labelCodes)
+     const leakIssues=verifyNoCriticalLeak(out,rows)
+     if(leakIssues.length)throw Error(leakIssues[0])
      const activeDetails=hasSessionDetails(s,chat)
      const expiresAt=(getVaultStatus(site.key).unlocked&&activeDetails)?touchVaultExpiry():0
      result={output:out,map:buildMap(s,chat),mapVersion:(mapVersions.get(key)||0)+1,expiresAt}
@@ -916,6 +1426,7 @@ async function processMessage(m    ,sender    ){
  return pending
 }
 chrome.runtime.onMessage.addListener((m,sender,reply)=>{
+ if(m?.target==='pf-offscreen')return false
  processMessage(m,sender).then(reply,err=>reply({failed:true,reason:err instanceof Error?err.message:'Worker error'}))
  return true
 })

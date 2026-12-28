@@ -147,10 +147,11 @@ function layer(){
   renderClock()
   if(expiresAt&&typeof setInterval==='function')clockTimer=setInterval(renderClock,1000)
  }
- function showTip(){
+ function showTip(label?:string){
   const vw=typeof innerWidth==='number'?innerWidth:9999
   const left=Math.max(40,Math.min(vw-40,(parseFloat(x.style.left)||0)+8))
   const top=Math.max(24,(parseFloat(x.style.top)||0)-6)
+  tip.textContent=label||"Don't mask"
   tip.className=detectDark()?'tip show':'tip light show'
   tip.style.left=left+'px'
   tip.style.top=top+'px'
@@ -201,7 +202,12 @@ function layer(){
   }
  }
  x.onpointerdown=e=>{e.preventDefault();e.stopPropagation()}
- x.onpointerenter=()=>{clearTimeout(hover);showTip()}
+ x.onpointerenter=()=>{
+  clearTimeout(hover)
+  const activeBox=boxes.find(b=>b.groupKey===hoveredKey)
+  const tipText=activeBox?.reason?activeBox.reason+" · Don't mask":"Don't mask"
+  showTip(tipText)
+ }
  x.onpointerleave=()=>{hideTip();hover=setTimeout(()=>{x.hidden=true;setHovered('')},220)}
  window.addEventListener('pointermove',e=>{
   if(e.target===host||!boxes.length)return
@@ -285,7 +291,7 @@ function layer(){
    offset=start+data.length
    while(index<spans.length&&spans[index][1]<=start)index++
    for(let j=index;j<spans.length&&spans[j][0]<offset;j++){
-    const [a,b,type]=spans[j]
+    const [a,b,type,action,reason]=spans[j]
     const rawVal=text.slice(a,b)
     const normVal=rawVal.normalize('NFKC').trim().toLowerCase()
     const slot=pickColorSlot(normVal,type||'PRIVATE',usedSlots)
@@ -328,7 +334,7 @@ function layer(){
       height:(bottom-top).toFixed(1)+'px'
      })
      styleBox(rec.el,rgb,dark,hoveredKey===groupKey)
-     nextBoxes.push({key,groupKey,type:type||'SENSITIVE',rgb,top,bottom,left,right,ignore:()=>ignore(rawVal)})
+     nextBoxes.push({key,groupKey,type:type||'SENSITIVE',action:action||'mask',reason:reason||'',rgb,top,bottom,left,right,ignore:()=>ignore(rawVal)})
     }
    }
   }
